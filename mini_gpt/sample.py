@@ -32,7 +32,8 @@ def main() -> None:
         torch.manual_seed(args.seed)
     model, tokenizer, device = GPT.from_checkpoint(args.checkpoint)
     print(f"loaded {args.checkpoint} ({device}) | "
-          f"{model.num_parameters() / 1e6:.2f}M params | vocab {tokenizer.vocab_size}")
+          f"{model.num_parameters(exclude_positions=True) / 1e6:.2f}M params | "
+          f"vocab {tokenizer.vocab_size}")
     if any(ch not in tokenizer.stoi for ch in args.prompt):
         raise SystemExit(f"prompt {args.prompt!r} contains characters outside the vocabulary")
     idx = torch.tensor([tokenizer.encode(args.prompt)], dtype=torch.long, device=device)
