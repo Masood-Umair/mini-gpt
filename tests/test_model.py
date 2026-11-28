@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import torch
+
+from mini_gpt.data import load_corpus
+from mini_gpt.model import GPT, GPTConfig
+from mini_gpt.tokenizer import CharTokenizer
+
+
+def tiny_config(**overrides) -> GPTConfig:
+    cfg = dict(vocab_size=17, block_size=16, n_layer=2, n_head=2, n_embd=32, dropout=0.0)
+    cfg.update(overrides)
+    return GPTConfig(**cfg)
+
+
+def test_tokenizer_roundtrip():
+    tok = CharTokenizer.from_text("hello world")
+    ids = tok.encode("hello")
+    assert tok.decode(ids) == "hello"
+    assert tok.vocab_size == 8
+    assert ids == [tok.stoi[c] for c in "hello"]
+
+
+def test_tokenizer_rejects_unknown_chars():
+    tok = CharTokenizer.from_text("abc")
+    try:
+        tok.encode("abz")
+    except KeyError:
+        return
+    raise AssertionError("expected KeyError for out-of-vocabulary character")
+
+
+def test_forward_shapes_and_loss():
+    model = GPT(tiny_config())
+    x = torch.randint(0, 17, (3, 16))
+    logits, loss = model(x, x)
+    assert logits.shape == (3, 16, 17)
+    assert loss.item() > 0
+
+
+def test_causality():
+    """Changing future tokens must never change logits at earlier positions."""
+    torch.manual_seed(0)
+    model = GPT(tiny_config()).eval()
+    x = torch.randint(0, 17, (1, 16))
+    with torch.no_grad():
+        logits_a, _ = model(x, x)
+        y = x.clone()
+        y[0, 8:] = torch.randint(0, 17, (8,))
+        logits_b, _ = model(y, y)
+    assert torch.allclose(logits_a[0, :8], logits_b[0, :8], atol=1e-6)
+    assert (logits_a[0, 8:] - logits_b[0, 8:]).abs().max() > 1e-4
+
+
+def test_rejects_long_context():
+    model = GPT(tiny_config())
+    try:
+        model(torch.randint(0, 17, (1, 17)))
+    except ValueError:
+        return
+    raise AssertionError("expected ValueError for context longer than block_size")
+
+
+def test_generate_length_and_vocab():
+    model = GPT(tiny_config()).eval()
+    idx = torch.zeros((1, 1), dtype=torch.long)
+    out = model.generate(idx, 12, temperature=0.8, top_k=5)
+    assert out.shape == (1, 13)
+    assert out.max().item() < 17
+
+
+def test_overfits_a_tiny_corpus():
+    """A model that cannot memorise 64 tokens of text is broken."""
+    torch.manual_seed(0)
+    toks = torch.randint(0, 17, (1, 65))
+    model = GPT(tiny_config(block_size=64))
+    opt = model.configure_optimizers(0.0, 3e-2, (0.9, 0.99), "cpu")
+    x, y = toks[:, :-1], toks[:, 1:]
+    first = last = None
+    for step in range(150):
+        _, loss = model(x, y)
+        if step == 0:
+            first = loss.item()
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        opt.step()
+        last = loss.item()
+    assert last < first * 0.5, f"loss did not drop enough: {first:.3f} -> {last:.3f}"
+
+
+def test_corpus_split():
+    text = "the quick brown fox jumps over the lazy dog. " * 40
+    path = Path(tempfile.mkdtemp()) / "tiny.txt"
+    path.write_text(text, encoding="utf-8")
+    train, val, tok = load_corpus(path, block_size=8, val_fraction=0.2)
+    assert len(train) > 0 and len(val) > 0
+    x, y = train[0]
+    assert x.shape == (8,) and y.shape == (8,)
+    assert torch.equal(x[1:], y[:-1])
+    assert tok.decode(tok.encode("the quick")) == "the quick"
