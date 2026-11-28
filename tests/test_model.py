@@ -101,3 +101,21 @@ def test_corpus_split():
     assert x.shape == (8,) and y.shape == (8,)
     assert torch.equal(x[1:], y[:-1])
     assert tok.decode(tok.encode("the quick")) == "the quick"
+def test_generate_stream_yields_one_token_at_a_time():
+    model = GPT(tiny_config()).eval()
+    idx = torch.zeros((1, 1), dtype=torch.long)
+    tokens = list(model.generate_stream(idx, 6, temperature=1.0, top_k=17))
+    assert len(tokens) == 6
+    assert all(t.shape == (1, 1) for t in tokens)
+    assert model.generate(idx, 6, temperature=1.0, top_k=17).shape == (1, 7)
+
+
+def test_evaluate_perplexity():
+    from mini_gpt.play import evaluate_perplexity
+
+    model = GPT(tiny_config()).eval()
+    tok = CharTokenizer.from_text("abc")
+    result = evaluate_perplexity(model, tok, "abcabc", "cpu")
+    assert result is not None
+    ppl, count = result
+    assert ppl > 0 and count == 5

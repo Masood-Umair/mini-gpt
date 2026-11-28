@@ -41,7 +41,7 @@ What, what?
 | Final validation loss | 1.477 |
 | Validation perplexity | 4.4 |
 | Wall clock | 11.6 min on an M-series GPU (MPS) |
-| Tests | 8 passing |
+| Tests | 10 passing |
 
 Perplexity is `exp(loss)` — the model is roughly as uncertain as choosing
 between 4 equally likely next characters.
@@ -68,6 +68,29 @@ python -m mini_gpt.sample --checkpoint artifacts/checkpoints/model.pt \
 Training writes `artifacts/loss_curve.png`, `artifacts/training_log.csv` and
 checkpoints to `artifacts/checkpoints/`. The device is picked automatically
 (CUDA → MPS → CPU); pass `--device cpu` to override.
+
+## Play with it
+
+`./play.sh` opens an interactive prompt that streams the continuation one
+character at a time, so you can feel the model think:
+
+```bash
+./play.sh                        # best checkpoint, defaults to 0.85 temperature
+./play.sh --temperature 0.6      # safer, more repetitive
+./play.sh --tokens 400           # longer continuations
+```
+
+| Command | Effect |
+|---|---|
+| `/temp 0.9` | temperature: lower is safer, higher is wilder |
+| `/topk 40` | keep only the 40 most likely next characters (`0` disables) |
+| `/topp 0.9` | nucleus sampling, an alternative to top-k |
+| `/tokens 300` | characters per prompt |
+| `/seed 42` | reproducible output |
+| `/ppl <text>` | perplexity of any text — how surprised the model is |
+| `/settings`, `/reset`, `/help`, `/quit` | housekeeping |
+
+Ctrl-C during generation stops it without leaving the prompt.
 
 ## How it works
 
@@ -102,8 +125,10 @@ mini_gpt/
 ├── model.py      # attention, MLP, blocks, GPT, sampling
 ├── tokenizer.py  # character <-> id mapping, JSON save/load
 ├── data.py       # corpus split and random training windows
+├── play.py       # interactive terminal playground
 ├── train.py      # training loop, eval, logging, loss curve
 └── sample.py     # generate text from a checkpoint
+play.sh              # launcher for the playground
 tests/test_model.py  # shapes, causality, tokenizer, overfit check
 data/input.txt       # Tiny Shakespeare
 docs/                # training curve + recorded samples

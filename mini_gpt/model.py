@@ -187,6 +187,43 @@ class GPT(nn.Module):
             return "mps"
         return "cpu"
 
+    def generate_stream(
+        self,
+        idx: torch.Tensor,
+        max_new_tokens: int,
+        temperature: float = 0.9,
+        top_k: int | None = 40,
+        top_p: float | None = None,
+    ):
+        """Yield the continuation one token at a time, for streaming UIs.
+
+        Yields
+        ------
+        torch.Tensor shaped (batch, 1), so a caller can decode and print each
+        character as soon as it exists.
+        """
+        with torch.no_grad():
+            self.eval()
+            for _ in range(max_new_tokens):
+                idx_cond = idx[:, -self.config.block_size :]
+                logits, _ = self(idx_cond)
+                logits = logits[:, -1, :] / max(temperature, 1e-8)
+                if top_k is not None and top_k > 0:
+                    k = min(top_k, logits.size(-1))
+                    kth = torch.topk(logits, k).values[:, [-1]]
+                    logits = logits.masked_fill(logits < kth, float("-inf"))
+                if top_p is not None and 0.0 < top_p < 1.0:
+                    ordered, order = torch.sort(logits, descending=True, dim=-1)
+                    probs = F.softmax(ordered, dim=-1)
+                    cumulative = probs.cumsum(dim=-1)
+                    remove = cumulative - probs > top_p
+                    ordered = ordered.masked_fill(remove, float("-inf"))
+                    logits = torch.full_like(logits, float("-inf")).scatter(1, order, ordered)
+                probs = F.softmax(logits, dim=-1)
+                idx_next = torch.multinomial(probs, num_samples=1)
+                idx = torch.cat((idx, idx_next), dim=1)
+                yield idx_next
+
     @torch.no_grad()
     def generate(
         self,
@@ -197,25 +234,10 @@ class GPT(nn.Module):
         top_p: float | None = None,
     ) -> torch.Tensor:
         """Autoregressive sampling with temperature, top-k and/or nucleus (top-p)."""
-        self.eval()
-        for _ in range(max_new_tokens):
-            idx_cond = idx[:, -self.config.block_size :]
-            logits, _ = self(idx_cond)
-            logits = logits[:, -1, :] / max(temperature, 1e-8)
-            if top_k is not None and top_k > 0:
-                k = min(top_k, logits.size(-1))
-                kth = torch.topk(logits, k).values[:, [-1]]
-                logits = logits.masked_fill(logits < kth, float("-inf"))
-            if top_p is not None and 0.0 < top_p < 1.0:
-                ordered, order = torch.sort(logits, descending=True, dim=-1)
-                probs = F.softmax(ordered, dim=-1)
-                cumulative = probs.cumsum(dim=-1)
-                remove = cumulative - probs > top_p
-                ordered = ordered.masked_fill(remove, float("-inf"))
-                logits = torch.full_like(logits, float("-inf")).scatter(1, order, ordered)
-            probs = F.softmax(logits, dim=-1)
-            idx_next = torch.multinomial(probs, num_samples=1)
-            idx = torch.cat((idx, idx_next), dim=1)
+        for token in self.generate_stream(
+            idx, max_new_tokens, temperature=temperature, top_k=top_k, top_p=top_p
+        ):
+            idx = torch.cat((idx, token), dim=1)
         return idx
 
     @classmethod
@@ -228,6 +250,10 @@ class GPT(nn.Module):
         device = device or cls._pick_device()
         ckpt = torch.load(Path(path), map_location=device)
         model = cls(GPTConfig(**ckpt["config"]))
+        model.checkpoint_meta = {
+            "iter": ckpt.get("iter"),
+            "val_loss": ckpt.get("val_loss"),
+        }
         model.load_state_dict(ckpt["model"])
         model.to(device).eval()
         tokenizer = CharTokenizer(ckpt["chars"])

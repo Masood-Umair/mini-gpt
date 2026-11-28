@@ -1,4 +1,4 @@
-.PHONY: install test train sample clean
+.PHONY: install test train sample play clean
 
 install:
 	python3 -m venv .venv
@@ -14,6 +14,9 @@ train:
 sample:
 	./.venv/bin/python -m mini_gpt.sample --checkpoint artifacts/checkpoints/model.pt \
 		--prompt "ROMEO:" --tokens 400
+
+play:
+	./.venv/bin/python -m mini_gpt.play
 
 clean:
 	rm -rf artifacts/checkpoints .pytest_cache

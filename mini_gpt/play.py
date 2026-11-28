@@ -1,0 +1,304 @@
+"""Interactive terminal playground for a trained mini-gpt checkpoint.
+
+Run it from the repo root:
+
+    ./play.sh
+    ./play.sh --checkpoint artifacts/checkpoints/final.pt --temperature 0.7
+
+Type any text and press enter: the model continues it, streaming characters
+as they are sampled. Commands start with a slash; see /help.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+import time
+from dataclasses import dataclass
+
+import torch
+
+from mini_gpt.model import GPT
+
+RESET = "\033[0m"
+DIM = "\033[2m"
+BOLD = "\033[1m"
+CYAN = "\033[36m"
+RED = "\033[31m"
+
+
+class Style:
+    """Tiny ANSI helper that becomes a no-op when colour is disabled."""
+
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = enabled
+
+    def __call__(self, text: str, code: str) -> str:
+        return f"{code}{text}{RESET}" if self.enabled else text
+
+
+@dataclass
+class Settings:
+    temperature: float = 0.85
+    top_k: int = 40
+    top_p: float | None = None
+    tokens: int = 220
+    seed: int | None = None
+
+
+HELP = "\n".join([
+    "commands",
+    "  /help              show this help",
+    "  /settings          show the current sampling settings",
+    "  /temp 0.9          temperature (lower = safer, higher = wilder)",
+    "  /topk 40           keep only the k most likely next characters (0 = off)",
+    "  /topp 0.9          nucleus sampling threshold (/topp off to disable)",
+    "  /tokens 300        characters to generate per prompt",
+    "  /seed 42           fix the RNG for reproducible output (/seed off to disable)",
+    "  /ppl <text>        perplexity of arbitrary text: how surprised the model is",
+    "  /reset             restore the startup defaults",
+    "  /quit              leave",
+    "",
+    "anything else is treated as a prompt and continued by the model.",
+])
+
+
+def evaluate_perplexity(
+    model: GPT, tokenizer, text: str, device: str
+) -> tuple[float, int] | None:
+    """Cross-entropy perplexity of a text, averaged over block-sized windows."""
+    ids = tokenizer.encode(text)
+    if len(ids) < 2:
+        return None
+    block = model.config.block_size
+    total, count = 0.0, 0
+    with torch.no_grad():
+        for start in range(0, len(ids) - 1, block):
+            chunk = ids[start : start + block + 1]
+            x = torch.tensor([chunk[:-1]], dtype=torch.long, device=device)
+            y = torch.tensor([chunk[1:]], dtype=torch.long, device=device)
+            _, loss = model(x, y)
+            total += loss.item() * (len(chunk) - 1)
+            count += len(chunk) - 1
+    return math.exp(total / count), count
+
+
+def show_settings(settings: Settings, style: Style) -> None:
+    top_p = "off" if settings.top_p is None else f"{settings.top_p:.2f}"
+    seed = "off" if settings.seed is None else str(settings.seed)
+    print(style(
+        f"  temperature {settings.temperature:.2f} · top-k {settings.top_k or 'off'} · "
+        f"top-p {top_p} · tokens {settings.tokens} · seed {seed}", DIM))
+
+
+def continue_text(
+    model: GPT,
+    tokenizer,
+    text: str,
+    settings: Settings,
+    device: str,
+    style: Style,
+) -> None:
+    try:
+        ids = tokenizer.encode(text)
+    except KeyError as exc:
+        reason = exc.args[0] if exc.args else str(exc)
+        print(style(f"  {reason}", RED))
+        return
+    if len(ids) > model.config.block_size:
+        ids = ids[-model.config.block_size :]
+        print(style(f"  prompt trimmed to the last {model.config.block_size} characters", DIM))
+    if settings.seed is not None:
+        torch.manual_seed(settings.seed)
+    idx = torch.tensor([ids], dtype=torch.long, device=device)
+
+    produced: list[str] = []
+    started = time.time()
+    print()
+    try:
+        stream = model.generate_stream(
+            idx, settings.tokens, temperature=settings.temperature,
+            top_k=settings.top_k or None, top_p=settings.top_p,
+        )
+        for token in stream:
+            piece = tokenizer.decode([int(token.item())])
+            produced.append(piece)
+            sys.stdout.write(piece)
+            sys.stdout.flush()
+    except KeyboardInterrupt:
+        print(style("\n  [stopped]", DIM))
+    elapsed = time.time() - started
+    print()
+    if produced:
+        rate = len(produced) / max(elapsed, 1e-9)
+        print(style(f"  {len(produced)} characters in {elapsed:.1f}s · {rate:.0f} char/s", DIM))
+
+
+def handle_command(
+    line: str,
+    settings: Settings,
+    initial: Settings,
+    model: GPT,
+    tokenizer,
+    device: str,
+    style: Style,
+) -> bool:
+    """Return False when the user asked to quit."""
+    name, _, rest = line.partition(" ")
+    rest = rest.strip()
+    name = name.lower()
+
+    if name in ("/quit", "/exit", "/q"):
+        return False
+    if name in ("/help", "/h", "/?"):
+        print(style(HELP, DIM))
+        return True
+    if name == "/settings":
+        show_settings(settings, style)
+        return True
+    if name == "/reset":
+        settings.temperature = initial.temperature
+        settings.top_k = initial.top_k
+        settings.top_p = initial.top_p
+        settings.tokens = initial.tokens
+        settings.seed = initial.seed
+        print(style("  defaults restored", DIM))
+        show_settings(settings, style)
+        return True
+    if name == "/temp":
+        try:
+            value = float(rest)
+            if not 0.05 <= value <= 3.0:
+                raise ValueError
+        except ValueError:
+            print(style("  usage: /temp <0.05..3.0>", RED))
+            return True
+        settings.temperature = value
+        show_settings(settings, style)
+        return True
+    if name == "/topk":
+        try:
+            value = int(rest)
+            if value < 0:
+                raise ValueError
+        except ValueError:
+            print(style("  usage: /topk <0..vocab> (0 disables)", RED))
+            return True
+        settings.top_k = value
+        show_settings(settings, style)
+        return True
+    if name == "/topp":
+        if rest.lower() in ("off", "none", "0"):
+            settings.top_p = None
+        else:
+            try:
+                value = float(rest)
+                if not 0.0 < value <= 1.0:
+                    raise ValueError
+            except ValueError:
+                print(style("  usage: /topp <0..1> or /topp off", RED))
+                return True
+            settings.top_p = value
+        show_settings(settings, style)
+        return True
+    if name == "/tokens":
+        try:
+            value = int(rest)
+            if not 1 <= value <= 5000:
+                raise ValueError
+        except ValueError:
+            print(style("  usage: /tokens <1..5000>", RED))
+            return True
+        settings.tokens = value
+        show_settings(settings, style)
+        return True
+    if name == "/seed":
+        if rest.lower() in ("off", "none", "random"):
+            settings.seed = None
+        else:
+            try:
+                settings.seed = int(rest)
+            except ValueError:
+                print(style("  usage: /seed <int> or /seed off", RED))
+                return True
+        show_settings(settings, style)
+        return True
+    if name == "/ppl":
+        if not rest:
+            print(style("  usage: /ppl <some text to score>", RED))
+            return True
+        try:
+            result = evaluate_perplexity(model, tokenizer, rest, device)
+        except KeyError as exc:
+            reason = exc.args[0] if exc.args else str(exc)
+            print(style(f"  {reason}", RED))
+            return True
+        if result is None:
+            print(style("  need at least two characters", RED))
+            return True
+        ppl, count = result
+        print(style(f"  perplexity {ppl:.2f} over {count} characters "
+                    f"(lower = more familiar to the model)", DIM))
+        return True
+
+    print(style(f"  unknown command {name!r} — try /help", RED))
+    return True
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint", default="artifacts/checkpoints/model.pt")
+    parser.add_argument("--device", default=None, choices=["cpu", "cuda", "mps"])
+    parser.add_argument("--temperature", type=float, default=0.85)
+    parser.add_argument("--top-k", type=int, default=40)
+    parser.add_argument("--tokens", type=int, default=220)
+    parser.add_argument("--no-color", action="store_true", help="disable ANSI colours")
+    args = parser.parse_args()
+
+    style = Style(sys.stdout.isatty() and not args.no_color)
+    try:
+        model, tokenizer, device = GPT.from_checkpoint(args.checkpoint, device=args.device)
+    except FileNotFoundError:
+        print(style(f"checkpoint not found: {args.checkpoint}", RED))
+        print(style("train one first:  make train", DIM))
+        raise SystemExit(1)
+
+    settings = Settings(temperature=args.temperature, top_k=args.top_k, tokens=args.tokens)
+    initial = Settings(**vars(settings))
+    meta = getattr(model, "checkpoint_meta", {})
+    detail = (f"{model.num_parameters(exclude_positions=True) / 1e6:.2f}M params · "
+              f"vocab {tokenizer.vocab_size} · {device}")
+    if meta.get("val_loss") is not None:
+        detail += f" · val loss {meta['val_loss']:.3f} @ iter {meta.get('iter', '?')}"
+
+    print()
+    print("  " + style("mini-gpt playground", BOLD))
+    print(style(f"  {args.checkpoint}", DIM))
+    print(style(f"  {detail}", DIM))
+    print(style("  type a prompt to continue it · /help for commands · /quit to exit", DIM))
+    print(style("  ctrl-c during generation stops it", DIM))
+    print()
+
+    while True:
+        try:
+            line = input(style("» ", CYAN)).strip()
+        except EOFError:
+            print()
+            break
+        except KeyboardInterrupt:
+            print()
+            continue
+        if not line:
+            continue
+        if line.startswith("/"):
+            if not handle_command(line, settings, initial, model, tokenizer, device, style):
+                break
+            continue
+        continue_text(model, tokenizer, line, settings, device, style)
+
+    print(style("bye", DIM))
+
+
+if __name__ == "__main__":
+    main()
