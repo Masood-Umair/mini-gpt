@@ -200,3 +200,9 @@ def test_playground_recognises_typed_arithmetic():
     assert parse_math_input("12 x 5") == "12 x 5 = ?"
     assert parse_math_input("hi") is None
     assert parse_math_input("story about a dog") is None
+
+    from mini_gpt.play import looks_like_smalltalk
+
+    assert looks_like_smalltalk("hello how are you?") is True
+    assert looks_like_smalltalk("thanks!") is True
+    assert looks_like_smalltalk("Once upon a time") is False

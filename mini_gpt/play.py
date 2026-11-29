@@ -175,6 +175,16 @@ MATH_WORDS = re.compile(
     re.IGNORECASE,
 )
 WORD_OPS = {"plus": "+", "minus": "-", "times": "x"}
+SMALLTALK = re.compile(
+    r"^(?:hi|hello|hey|yo|sup|good (?:morning|afternoon|evening)|thanks|thank you|"
+    r"how are you|how's it going|what'?s up|who are you|what can you do)\b",
+    re.IGNORECASE,
+)
+
+
+def looks_like_smalltalk(text: str) -> bool:
+    """True for greetings and meta questions the model cannot answer."""
+    return bool(SMALLTALK.match(text.strip()))
 
 
 def parse_math_input(text: str) -> str | None:
@@ -404,6 +414,10 @@ def main() -> None:
         question = parse_math_input(line)
         if question is not None:
             ask_math(model, tokenizer, question, device, style)
+            continue
+        if looks_like_smalltalk(line):
+            print(style("  this is a 15.7M story model with a calculator, not a chatbot.", DIM))
+            print(style("  try a story opening, a sum like 47 + 58, or /search <question>", DIM))
             continue
         continue_text(model, tokenizer, line, settings, device, style)
 
