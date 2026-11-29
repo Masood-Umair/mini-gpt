@@ -1,30 +1,43 @@
 # Recorded samples
 
-Model output, not edited. From `artifacts/checkpoints/model.pt` (validation
-loss 0.673) unless noted.
+Model output, unedited. From `artifacts/checkpoints/model.pt` (BPE, validation
+loss 2.083) unless noted.
 
-## 1. `One day, Ben found a small box` — temperature 0.7, top-k 40
-
-```text
-One day, Ben found a small box in the room. He was very thirsty and he knew he had to learn new things. 
-As Ben was walking by, he noticed an old man who was sad. He looked around, but couldn't find him. He remembered that he had to stay with his toy
-```
-
-## 2. `The little dog wanted to play` — temperature 0.75, top-k 40
+## 1. `Tom wanted to help his mom` — temperature 0.7, top-k 40
 
 ```text
-The little dog wanted to play with the red car, but he knew he had to learn a lot. He put his ball on his coat and said, "Hi, I'm Tom. Do you want to play with me?"
-Tom said, "No, Tom. That is mine. I want to take you to the living room. I'm glad you for being careful. I am going to the sound of the dark.
+Tom wanted to help his mom, so he asked his mom if he could help. His mom said yes and they went to the market.
+At the market, Tom saw a big gate, but he thought it would be very expensive. He asked his mom if he could help him, but she said no. So Tom went to the gate the gate and found a shiny ball. She was so happy and thanked Tom for helping her.
+Tom used the ball to fix the gate. He was so happy to help his mom and they went home together. Tom learned that if you try hard, you might get very own.
 ```
 
-## 3. `Once upon a time, there was a little girl named Lily` — temperature 0.7, top-k 40
+## 2. `Once upon a time, there was a little girl named Lily` — temperature 0.75, top-k 40
 
 ```text
-Once upon a time, there was a little girl named Lily. She loved to play with her toys and touch them. One day, she found a big bowl of paper and wanted to play with it. But then, she heard a voice. She saw a train with a fish and a stranger.
-She was scared, but the train was too scared. She stopped and looked at it. She saw a big,
+Once upon a time, there was a little girl named Lily. She loved to play outside and watch the birds. One day, she was playing on the swings when she saw a bird.
+Lily wanted to see the bird, so she walked over to it and started to pet it. The bird flew up to her and said, "Hello, little bird! Are you lonely?"
+Lily felt happy for the bird and said, "Can I see you?" The bird smiled and said, "Of course, Lily. We can go for some more days to play together."
+After they were finished, Lily's mom gave her a hug and said, "Thank you, Lily. You are a good friend."
 ```
 
-What is wrong with them is as useful as what is right: the grammar and
-quotation marks hold, speakers get mixed up, and a sentence can be fluent and
-meaningless at the same time. See [findings.md](findings.md) for the numbers
-behind that.
+## 3. `One day, Ben found a small box` — temperature 0.7, top-k 40
+
+```text
+One day, Ben found a small box with a lot of crayons. They wanted to draw a car with it. They used the crayons to draw a car, a car, and a car. They drew pictures of their car, their mom and dad, their dad.
+"Look, look at the car!" Ben said. "It is so big and strong!"
+"Yes, it is!" Lily said. "It is so big and heavy!"
+They smiled and hugged their mom. They put the box on the table and pretended to be a train driver. They had a lot of fun.
+But then, they heard a loud noise. It was their mom. She was watching them from the living room. She had heard them from the living room.
+"What are you doing?" she asked. "That's my truck, my loves. Do you want to see it up there?"
+```
+
+For comparison, the earlier character-level model at validation loss 0.673 on
+the same prompt and temperature:
+
+```text
+Once upon a time, there was a little girl named Lily. She loved to play outside in the sunshine. One day, she accidentally saw a big tree. It was a line of planes and long dogs landed on it. Lily's mom took her to the tree to buy some ice cream.
+```
+
+What is wrong with them is as useful as what is right: grammar and quotation
+marks hold for paragraphs at a time, speakers drift, and a sentence can be
+fluent and meaningless at once. See [findings.md](findings.md) for the numbers.

@@ -27,8 +27,7 @@ from mini_gpt.model import GPT
 
 PROMPTS = ["Once upon a time", "The little dog"]
 TEMPERATURES = [0.6, 0.8, 1.0]
-SAMPLE_CHARS = 400
-WINDOWS = [150, 100, 64, 32]
+WINDOWS = [100, 64, 32]
 SPLIT = 0.9
 
 
@@ -66,6 +65,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--checkpoint", default="artifacts/checkpoints/model.pt")
     parser.add_argument("--data", default="data/stories.txt")
+    parser.add_argument("--tokens", type=int, default=160,
+                        help="tokens to generate per sample")
     args = parser.parse_args()
 
     corpus = Path(args.data).read_text(encoding="utf-8")
@@ -85,21 +86,21 @@ def main() -> None:
         for i, prompt in enumerate(PROMPTS):
             torch.manual_seed(1000 + i)
             idx = torch.tensor([tokenizer.encode(prompt)], dtype=torch.long, device=device)
-            out = model.generate(idx, SAMPLE_CHARS, temperature=temperature, top_k=40)
+            out = model.generate(idx, args.tokens, temperature=temperature, top_k=40)
             samples.append(tokenizer.decode(out[0].tolist())[len(prompt) :])
         describe(f"model t={temperature:.1f}", samples, vocab, train)
 
     rng = random.Random(0)
     excerpts = []
     for _ in range(len(PROMPTS) * 3):
-        start = rng.randrange(0, len(held_out) - SAMPLE_CHARS)
-        excerpts.append(held_out[start : start + SAMPLE_CHARS])
+        start = rng.randrange(0, len(held_out) - 640)
+        excerpts.append(held_out[start : start + 640])
     describe("real held-out", excerpts, vocab, train)
 
     print()
     torch.manual_seed(1000)
     idx = torch.tensor([tokenizer.encode(PROMPTS[0])], dtype=torch.long, device=device)
-    out = model.generate(idx, SAMPLE_CHARS, temperature=0.8, top_k=40)
+    out = model.generate(idx, args.tokens, temperature=0.8, top_k=40)
     print("sample at 0.8:")
     print("  " + tokenizer.decode(out[0].tolist())[:320].replace("\n", " "))
 

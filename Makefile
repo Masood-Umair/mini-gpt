@@ -9,7 +9,7 @@ test:
 	./.venv/bin/python -m pytest
 
 train:
-	./.venv/bin/python -m mini_gpt.train --data data/input.txt --out-dir artifacts
+	./.venv/bin/python -m mini_gpt.train --data data/stories.txt --out-dir artifacts
 
 sample:
 	./.venv/bin/python -m mini_gpt.sample --checkpoint artifacts/checkpoints/model.pt \

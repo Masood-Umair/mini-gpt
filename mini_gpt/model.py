@@ -245,7 +245,7 @@ class GPT(nn.Module):
         """Load a model and its tokenizer from a training checkpoint."""
         from pathlib import Path
 
-        from mini_gpt.tokenizer import CharTokenizer
+        from mini_gpt.bpe import BPETokenizer, tokenizer_from_state
 
         device = device or cls._pick_device()
         ckpt = torch.load(Path(path), map_location=device)
@@ -256,5 +256,6 @@ class GPT(nn.Module):
         }
         model.load_state_dict(ckpt["model"])
         model.to(device).eval()
-        tokenizer = CharTokenizer(ckpt["chars"])
+        state = ckpt.get("tokenizer") or {"type": "char", "chars": ckpt["chars"]}
+        tokenizer = tokenizer_from_state(state)
         return model, tokenizer, device

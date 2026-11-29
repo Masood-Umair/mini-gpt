@@ -119,3 +119,53 @@ def test_evaluate_perplexity():
     assert result is not None
     ppl, count = result
     assert ppl > 0 and count == 5
+
+
+def test_bpe_roundtrip_is_lossless():
+    from mini_gpt.bpe import BPETokenizer
+
+    sample = "Once upon a time, there was a little girl. " * 40
+    tok = BPETokenizer.train(sample, vocab_size=320)
+    text = "Once upon a time, a dog barked — twice!"
+    ids = tok.encode(text)
+    assert tok.decode(ids) == text
+    assert tok.vocab_size <= 320
+    assert len(ids) < len(text)  # merges must shorten it
+
+
+def test_bpe_handles_text_it_never_saw():
+    from mini_gpt.bpe import BPETokenizer
+
+    tok = BPETokenizer.train("the cat sat on the mat. " * 50, vocab_size=300)
+    odd = "Zürich — 42 \u00e9\u00e8 \u2603"
+    assert tok.decode(tok.encode(odd)) == odd
+
+
+def test_bpe_state_roundtrip():
+    from mini_gpt.bpe import BPETokenizer
+
+    tok = BPETokenizer.train("hello world hello there " * 30, vocab_size=280)
+    clone = BPETokenizer.from_state(tok.state())
+    assert clone.encode("hello world") == tok.encode("hello world")
+    assert clone.vocab_size == tok.vocab_size
+
+
+def test_checkpoint_stores_its_tokenizer():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "ckpt.pt"
+        chars = list("abcdefghijklmnopqrstuvwxyz ,.")  # 29 symbols
+        cfg = tiny_config(vocab_size=len(chars))
+        model = GPT(cfg)
+        torch.save(
+            {
+                "model": model.state_dict(),
+                "config": vars(cfg),
+                "tokenizer": {"type": "char", "chars": chars},
+                "iter": 7,
+                "val_loss": 1.25,
+            },
+            path,
+        )
+        _, tokenizer, _ = GPT.from_checkpoint(path, device="cpu")
+        assert tokenizer.vocab_size == len(chars)
+        assert tokenizer.decode(tokenizer.encode("abc")) == "abc"

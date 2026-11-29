@@ -34,9 +34,11 @@ def main() -> None:
     print(f"loaded {args.checkpoint} ({device}) | "
           f"{model.num_parameters(exclude_positions=True) / 1e6:.2f}M params | "
           f"vocab {tokenizer.vocab_size}")
-    if any(ch not in tokenizer.stoi for ch in args.prompt):
-        raise SystemExit(f"prompt {args.prompt!r} contains characters outside the vocabulary")
-    idx = torch.tensor([tokenizer.encode(args.prompt)], dtype=torch.long, device=device)
+    try:
+        prompt_ids = tokenizer.encode(args.prompt)
+    except Exception as exc:
+        raise SystemExit(f"prompt {args.prompt!r} cannot be encoded: {exc}")
+    idx = torch.tensor([prompt_ids], dtype=torch.long, device=device)
     for i in range(args.samples):
         out = model.generate(
             idx, args.tokens, temperature=args.temperature,

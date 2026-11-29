@@ -18,8 +18,10 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from mini_gpt.bpe import BPETokenizer, tokenizer_from_state
 from mini_gpt.data import load_corpus
 from mini_gpt.model import GPT, GPTConfig
+from mini_gpt.tokenizer import CharTokenizer
 
 
 def parse_args() -> argparse.Namespace:
@@ -33,6 +35,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--n-head", type=int, default=8)
     p.add_argument("--n-embd", type=int, default=384)
     p.add_argument("--block-size", type=int, default=256)
+    p.add_argument("--tokenizer", type=str, default="bpe", choices=["char", "bpe"],
+                   help="character-level or byte-pair encoding (bpe sees ~4x more text per token)")
+    p.add_argument("--vocab-size", type=int, default=4096, help="bpe vocabulary size (bpe only)")
     p.add_argument("--dropout", type=float, default=0.05)
     # optimisation
     p.add_argument("--batch-size", type=int, default=32)
@@ -161,19 +166,27 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     (out_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
 
-    train_ds, val_ds, tokenizer = load_corpus(args.data, args.block_size, seed=args.seed)
+    resume = torch.load(args.resume, map_location="cpu") if args.resume else None
+    tokenizer = None
+    if resume is not None:
+        state = resume.get("tokenizer") or {"type": "char", "chars": resume["chars"]}
+        tokenizer = tokenizer_from_state(state)
+    elif args.tokenizer == "bpe":
+        tokenizer = BPETokenizer.train(
+            Path(args.data).read_text(encoding="utf-8"), args.vocab_size
+        )
 
-    resume = None
-    if args.resume:
-        resume = torch.load(args.resume, map_location="cpu")
-        if resume.get("chars") != tokenizer.chars:
-            raise SystemExit(
-                f"{args.resume} was trained on a different character set than {args.data}.\n"
-                "Resuming needs the same corpus; pass the --data file it was trained on."
-            )
+    train_ds, val_ds, tokenizer = load_corpus(
+        args.data, args.block_size, seed=args.seed, tokenizer=tokenizer
+    )
 
     if resume is not None:
         config = GPTConfig(**resume["config"])
+        if config.vocab_size != tokenizer.vocab_size:
+            raise SystemExit(
+                f"{args.resume} expects vocab {config.vocab_size}, "
+                f"its tokenizer has {tokenizer.vocab_size}"
+            )
         if config.block_size != args.block_size:
             print(f"note: using the checkpoint's block_size={config.block_size}")
         if (config.n_layer, config.n_head, config.n_embd) != (args.n_layer, args.n_head, args.n_embd):
@@ -203,7 +216,7 @@ def main() -> None:
     total_tokens = tokens_per_iter * args.max_iters
 
     print(f"device       : {device}")
-    print(f"vocab size   : {tokenizer.vocab_size} characters")
+    print(f"vocab size   : {tokenizer.vocab_size} ({type(tokenizer).__name__})")
     print(f"corpus       : {len(train_ds) + len(val_ds):,} tokens ({args.data})")
     print(f"model        : {n_params / 1e6:.2f}M parameters, block_size={config.block_size}")
     print(f"schedule     : {args.max_iters} iters, {total_tokens / 1e6:.1f}M tokens, lr {args.lr}")
@@ -222,11 +235,14 @@ def main() -> None:
     sample_prompt = args.sample_prompt
     if sample_prompt is None:
         for candidate in ("Once upon a time", "ROMEO:"):
-            if all(ch in tokenizer.stoi for ch in candidate):
+            try:
+                tokenizer.encode(candidate)
                 sample_prompt = candidate
                 break
+            except Exception:
+                continue
         else:
-            sample_prompt = tokenizer.chars[0]
+            sample_prompt = "Once upon a time"
     started = time.time()
     running: list[float] = []
     step_times: list[float] = []
@@ -288,7 +304,7 @@ def main() -> None:
                 best_val = losses["val"]
                 torch.save(
                     {"model": model.state_dict(), "config": vars(config),
-                     "chars": tokenizer.chars, "iter": global_iter, "val_loss": best_val},
+                     "tokenizer": tokenizer.state(), "iter": global_iter, "val_loss": best_val},
                     out_dir / "checkpoints" / "model.pt",
                 )
             model.eval()
@@ -306,7 +322,7 @@ def main() -> None:
     log_file.close()
     torch.save(
         {"model": model.state_dict(), "config": vars(config),
-         "chars": tokenizer.chars, "iter": start_iter + step + 1, "val_loss": best_val},
+         "tokenizer": tokenizer.state(), "iter": start_iter + step + 1, "val_loss": best_val},
         out_dir / "checkpoints" / "final.pt",
     )
     plot_curve(history, out_dir / "loss_curve.png")

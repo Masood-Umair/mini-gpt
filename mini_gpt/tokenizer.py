@@ -51,9 +51,12 @@ class CharTokenizer:
     def decode(self, ids: Iterable[int]) -> str:
         return "".join(self.itos[int(i)] for i in ids)
 
+    def state(self) -> dict:
+        """Serialisable description, stored inside checkpoints."""
+        return {"type": "char", "chars": self.chars}
+
     def save(self, path: str | Path) -> None:
-        meta = {"type": "char", "chars": self.chars}
-        Path(path).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        Path(path).write_text(json.dumps(self.state(), ensure_ascii=False, indent=2), encoding="utf-8")
 
     @classmethod
     def load(cls, path: str | Path) -> "CharTokenizer":

@@ -5,7 +5,7 @@ Run it from the repo root:
     ./play.sh
     ./play.sh --checkpoint artifacts/checkpoints/final.pt --temperature 0.7
 
-Type any text and press enter: the model continues it, streaming characters
+Type any text and press enter: the model continues it, one token at a time
 as they are sampled. Commands start with a slash; see /help.
 """
 
@@ -52,9 +52,9 @@ HELP = "\n".join([
     "  /help              show this help",
     "  /settings          show the current sampling settings",
     "  /temp 0.9          temperature (lower = safer, higher = wilder)",
-    "  /topk 40           keep only the k most likely next characters (0 = off)",
+    "  /topk 40           keep only the k most likely next tokens (0 = off)",
     "  /topp 0.9          nucleus sampling threshold (/topp off to disable)",
-    "  /tokens 300        characters to generate per prompt",
+    "  /tokens 300        tokens to generate per prompt (about 4 characters each)",
     "  /seed 42           fix the RNG for reproducible output (/seed off to disable)",
     "  /ppl <text>        perplexity of arbitrary text: how surprised the model is",
     "  /reset             restore the startup defaults",
@@ -108,7 +108,7 @@ def continue_text(
         return
     if len(ids) > model.config.block_size:
         ids = ids[-model.config.block_size :]
-        print(style(f"  prompt trimmed to the last {model.config.block_size} characters", DIM))
+        print(style(f"  prompt trimmed to the last {model.config.block_size} tokens", DIM))
     if settings.seed is not None:
         torch.manual_seed(settings.seed)
     idx = torch.tensor([ids], dtype=torch.long, device=device)
@@ -132,7 +132,7 @@ def continue_text(
     print()
     if produced:
         rate = len(produced) / max(elapsed, 1e-9)
-        print(style(f"  {len(produced)} characters in {elapsed:.1f}s · {rate:.0f} char/s", DIM))
+        print(style(f"  {len(produced)} tokens in {elapsed:.1f}s · {rate:.0f} tok/s", DIM))
 
 
 def handle_command(
@@ -235,10 +235,10 @@ def handle_command(
             print(style(f"  {reason}", RED))
             return True
         if result is None:
-            print(style("  need at least two characters", RED))
+            print(style("  need at least two tokens", RED))
             return True
         ppl, count = result
-        print(style(f"  perplexity {ppl:.2f} over {count} characters "
+        print(style(f"  perplexity {ppl:.2f} over {count} tokens "
                     f"(lower = more familiar to the model)", DIM))
         return True
 

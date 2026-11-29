@@ -47,11 +47,20 @@ class CharDataset(Dataset):
 
 
 def load_corpus(
-    path: str | Path, block_size: int, val_fraction: float = 0.1, seed: int = 1337
-) -> tuple[CharDataset, CharDataset, CharTokenizer]:
-    """Split a text file into train/validation token windows."""
+    path: str | Path,
+    block_size: int,
+    val_fraction: float = 0.1,
+    seed: int = 1337,
+    tokenizer: object | None = None,
+) -> tuple[CharDataset, CharDataset, object]:
+    """Split a text file into train/validation token windows.
+
+    Pass a trained tokenizer (character-level or BPE) to reuse its vocabulary;
+    without one, a character-level tokenizer is built from the file.
+    """
     text = Path(path).read_text(encoding="utf-8")
-    tokenizer = CharTokenizer.from_text(text)
+    if tokenizer is None:
+        tokenizer = CharTokenizer.from_text(text)
     tokens = np.array(tokenizer.encode(text), dtype=np.int64)
     split = int(len(tokens) * (1.0 - val_fraction))
     train = CharDataset(tokens[:split], block_size, seed=seed)
