@@ -46,7 +46,7 @@ the measurements are in [docs/findings.md](docs/findings.md).
 | Validation loss | 2.083 (per token) |
 | Bits per character | 0.753 |
 | Wall clock | 28.6 min on an M-series GPU (MPS) |
-| Tests | 19 passing |
+| Tests | 20 passing |
 
 Per-token loss is not comparable across tokenizers, so the number that matters
 is **bits per character**: 0.753 here, against 0.972 for the earlier
@@ -122,6 +122,7 @@ at a time, so you can feel the model think:
 | `/seed 42` | reproducible output |
 | `/ppl <text>` | perplexity of any text — how surprised the model is |
 | `/calc 47 + 58` | ask the model to do the arithmetic itself |
+| `47 + 58` (plain text) | recognised as a sum and answered, no command needed |
 | `/search <query>` | search the live web: DuckDuckGo answers plus Wikipedia |
 | `/wiki <topic>` | print the Wikipedia summary for a topic |
 | `/settings`, `/reset`, `/help`, `/quit` | housekeeping |
@@ -257,10 +258,11 @@ docs/                      # training curve, recorded samples, findings
 make test   # or: pytest -q
 ```
 
-19 tests cover the attention shapes and causality, both tokenizers (round-trip,
+20 tests cover the attention shapes and causality, both tokenizers (round-trip,
 unseen text, merge state, digit alignment), streaming generation, perplexity
 scoring, an overfit sanity check that a tiny model can memorise a tiny corpus,
-and the search tool's parsing and failure paths. CI runs them on every push.
+the playground's arithmetic routing, and the search tool's parsing and failure
+paths. CI runs them on every push.
 
 ## Notes
 

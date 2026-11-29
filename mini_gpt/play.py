@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import re
 import sys
 import textwrap
 import time
@@ -60,6 +61,7 @@ HELP = "\n".join([
     "  /seed 42           fix the RNG for reproducible output (/seed off to disable)",
     "  /ppl <text>        perplexity of arbitrary text: how surprised the model is",
     "  /calc 47 + 58      let the model do the arithmetic (not Python)",
+    "                     a bare sum works too: type 47 + 58 and press enter",
     "  /search <query>    search the live web: DuckDuckGo answers + Wikipedia",
     "  /wiki <topic>      print the Wikipedia summary for a topic",
     "  /reset             restore the startup defaults",
@@ -166,6 +168,29 @@ def show_summary(topic: str, style: Style) -> None:
     if url:
         print(style("  " + url, DIM))
 
+
+MATH_INPUT = re.compile(r"^(?:q:\s*)?-?\d+(?:\s*[-+x*]\s*-?\d+)+\s*=?\s*\??$", re.IGNORECASE)
+MATH_WORDS = re.compile(
+    r"^(?:what is|what's|calculate|compute)\s+(-?\d+)\s+(plus|minus|times)\s+(-?\d+)\s*\??$",
+    re.IGNORECASE,
+)
+WORD_OPS = {"plus": "+", "minus": "-", "times": "x"}
+
+
+def parse_math_input(text: str) -> str | None:
+    """Turn a typed sum into the model's trained question format, or None."""
+    question = text.strip().rstrip("?").strip()
+    words = MATH_WORDS.match(question)
+    if words:
+        left, op, right = words.groups()
+        return f"{left} {WORD_OPS[op.lower()]} {right} = ?"
+    if not MATH_INPUT.match(question):
+        return None
+    if question.lower().startswith("q:"):
+        question = question[2:].strip()
+    question = re.sub(r"\s*([-+x*])\s*", r" \1 ", question)
+    question = question.replace("*", "x").rstrip("= ").strip()
+    return question + " = ?"
 
 def ask_math(model: GPT, tokenizer, question: str, device: str, style: Style) -> None:
     """Ask the model itself to compute, in its trained Q/A format."""
@@ -357,7 +382,7 @@ def main() -> None:
     print(style(f"  {args.checkpoint}", DIM))
     print(style(f"  {detail}", DIM))
     print(style("  type a prompt to continue it · /help for commands · /quit to exit", DIM))
-    print(style("  /search <question> for the live web · /calc 47 + 58 for arithmetic", DIM))
+    print(style("  type 47 + 58 for arithmetic · /search <question> for the live web", DIM))
     print(style("  ctrl-c during generation stops it", DIM))
     print()
 
@@ -375,6 +400,10 @@ def main() -> None:
         if line.startswith("/"):
             if not handle_command(line, settings, initial, model, tokenizer, device, style):
                 break
+            continue
+        question = parse_math_input(line)
+        if question is not None:
+            ask_math(model, tokenizer, question, device, style)
             continue
         continue_text(model, tokenizer, line, settings, device, style)
 

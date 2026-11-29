@@ -188,3 +188,15 @@ def test_digit_split_keeps_arithmetic_digit_aligned():
     restored = BPETokenizer.from_state(split.state())
     assert restored.digit_split is True
     assert len(restored.encode("12")) == 2
+
+
+def test_playground_recognises_typed_arithmetic():
+    """A typed sum should be answered, not continued as prose."""
+    from mini_gpt.play import parse_math_input
+
+    assert parse_math_input("1+1") == "1 + 1 = ?"
+    assert parse_math_input("Q: 47 + 58 = ?") == "47 + 58 = ?"
+    assert parse_math_input("What is 275 plus 153?") == "275 + 153 = ?"
+    assert parse_math_input("12 x 5") == "12 x 5 = ?"
+    assert parse_math_input("hi") is None
+    assert parse_math_input("story about a dog") is None
