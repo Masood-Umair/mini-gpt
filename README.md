@@ -6,8 +6,8 @@ autoregressive sampler. No trainer library, no pretrained weights — about
 1,060 lines of readable Python you can step through end to end.
 
 Trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories)
-(15.7 MB of simple children's stories) for 31 minutes on an Apple Silicon GPU
-via MPS. It writes grammatical English — sentences, quotation marks, story
+(15.7 MB of simple children's stories) over two training cycles and 54 minutes
+on an Apple Silicon GPU via MPS. It writes grammatical English — sentences, quotation marks, story
 openings and endings — because the corpus is repetitive enough for a
 14M-parameter model to learn its patterns.
 
@@ -15,15 +15,16 @@ openings and endings — because the corpus is repetitive enough for a
 
 ## Sample output
 
-Prompted with `Lily was a little girl who`, temperature 0.75, top-k 40:
+Prompted with `One day, Ben found a small box`, temperature 0.7, top-k 40:
 
 ```text
-Lily was a little girl who loved to play outside and explore. She had made the pet to make spoons to the bottom.
-One day, Lily's dad came over and asked her what she was doing. "Lily, can you help me come back?" he asked.
-Her dad smiled and nodded. "You're welcome, Lily," her dad said.
+One day, Ben found a small box in the room. He was very thirsty and he knew he had to learn new things.
+As Ben was walking by, he noticed an old man who was sad. He looked around, but couldn't find him. He remembered that he had to stay with his toy
 ```
 
 More in [docs/samples.md](docs/samples.md), including what it still gets wrong.
+The measurements — loss per cycle, temperature sweep, memorisation control — are
+in [docs/findings.md](docs/findings.md).
 
 ## Results
 
@@ -34,10 +35,11 @@ More in [docs/samples.md](docs/samples.md), including what it still gets wrong.
 | Context length | 256 characters |
 | Vocabulary | 95 characters |
 | Corpus | 15.7 MB TinyStories, 90/10 train/val split |
-| Training tokens | 27.9M |
-| Final validation loss | 0.712 |
-| Validation perplexity | 2.0 |
-| Wall clock | 31.5 min on an M-series GPU (MPS) |
+| Iterations | 5,800 across two cosine cycles |
+| Training tokens | 47.6M |
+| Final validation loss | 0.673 |
+| Validation perplexity | 1.96 |
+| Wall clock | 54.7 min on an M-series GPU (MPS) |
 | Tests | 10 passing |
 
 Perplexity is `exp(loss)`: the model is about as uncertain as choosing between
@@ -46,7 +48,9 @@ Perplexity is `exp(loss)`: the model is about as uncertain as choosing between
 An earlier run used a 4.74M-parameter model on 1.1 MB of Tiny Shakespeare. It
 plateaued at validation loss 1.48 after 3,500 iterations and produced
 verse-shaped nonsense, because the corpus was the ceiling, not the schedule.
-More data, a wider model and a longer run cut that loss roughly in half.
+More data, a wider model and a longer run cut that loss roughly in half. A
+second resume cycle then took it from 0.712 to 0.673, with sharply diminishing
+returns — [docs/findings.md](docs/findings.md) has the curve and the reasoning.
 
 ## Quickstart
 
@@ -140,10 +144,11 @@ mini_gpt/
 ├── train.py      # training loop, eval, logging, resume, loss curve
 └── sample.py     # generate text from a checkpoint
 play.sh              # launcher for the playground
+scripts/analysis.py  # temperature and copying probe
 tests/test_model.py  # shapes, causality, tokenizer, streaming, overfit check
 data/stories.txt     # TinyStories slice (main corpus)
 data/input.txt       # Tiny Shakespeare (the first experiment)
-docs/                # training curve + recorded samples
+docs/                # training curve, recorded samples, findings
 ```
 
 ## Tests
@@ -156,7 +161,7 @@ overfitting sanity check that a tiny model can memorise 64 tokens of random text
 
 - Character-level: the vocabulary is 95 characters, so sequences are longer
   than with a BPE tokenizer. Good for learning, not competitive with a real LLM.
-- 27.9M training tokens is enough for grammar and local coherence, not plot.
+- 47.6M training tokens is enough for grammar and local coherence, not plot.
   Sentences hold up; who is speaking to whom often drifts, and rare words are
   sometimes invented. [docs/samples.md](docs/samples.md) shows the failure
   modes honestly.

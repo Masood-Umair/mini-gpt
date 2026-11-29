@@ -1,31 +1,30 @@
 # Recorded samples
 
-All text below is model output, not edited. Generated with
-`artifacts/checkpoints/model.pt` on an M-series GPU.
+Model output, not edited. From `artifacts/checkpoints/model.pt` (validation
+loss 0.673) unless noted.
 
-## 1. `Lily was a little girl who` — temperature 0.75, top-k 40
-
-```text
-Lily was a little girl who loved to play outside and explore. She had made the pet to make spoons to the bottom.
-One day, Lily's dad came over and asked her what she was doing. "Lily, can you help me come back?" he asked.
-Her dad smiled and nodded. "You're welcome, Lily," her dad said.
-```
-
-## 2. `One day, a little boy named Ben found a` — temperature 0.65, top-k 40
+## 1. `One day, Ben found a small box` — temperature 0.7, top-k 40
 
 ```text
-One day, a little boy named Ben found a big tree. He was three years old and he was scared. He asked his mom if he could touch it.
-Ben told his mom that he might be sad and kind. He told them to be careful and come to the tree. They told him he was very curious. They told the tree to be careful with the trees.
+One day, Ben found a small box in the room. He was very thirsty and he knew he had to learn new things. 
+As Ben was walking by, he noticed an old man who was sad. He looked around, but couldn't find him. He remembered that he had to stay with his toy
 ```
 
-## 3. `The little robot` — temperature 0.7, top-k 40
+## 2. `The little dog wanted to play` — temperature 0.75, top-k 40
 
 ```text
-The little robot started to try the robot and was able to go in.
-The family had a surprise for the robot. They both had a lot of fun with the family. They felt scared and happy. They thanked the moral of the story is
+The little dog wanted to play with the red car, but he knew he had to learn a lot. He put his ball on his coat and said, "Hi, I'm Tom. Do you want to play with me?"
+Tom said, "No, Tom. That is mine. I want to take you to the living room. I'm glad you for being careful. I am going to the sound of the dark.
 ```
 
-Note what is still wrong: sentence-level meaning drifts (Lily's dad asks *her* for help,
-then thanks her for it), and rare words sometimes get invented. The grammar holds up;
-the long-range plot does not. That is the ceiling of 27M tokens of training, not of
-the architecture.
+## 3. `Once upon a time, there was a little girl named Lily` — temperature 0.7, top-k 40
+
+```text
+Once upon a time, there was a little girl named Lily. She loved to play with her toys and touch them. One day, she found a big bowl of paper and wanted to play with it. But then, she heard a voice. She saw a train with a fish and a stranger.
+She was scared, but the train was too scared. She stopped and looked at it. She saw a big,
+```
+
+What is wrong with them is as useful as what is right: the grammar and
+quotation marks hold, speakers get mixed up, and a sentence can be fluent and
+meaningless at the same time. See [findings.md](findings.md) for the numbers
+behind that.
