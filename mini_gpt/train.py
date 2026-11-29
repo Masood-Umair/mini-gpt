@@ -38,6 +38,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--tokenizer", type=str, default="bpe", choices=["char", "bpe"],
                    help="character-level or byte-pair encoding (bpe sees ~4x more text per token)")
     p.add_argument("--vocab-size", type=int, default=4096, help="bpe vocabulary size (bpe only)")
+    p.add_argument("--digit-split", action="store_true",
+                   help="tokenize digits individually; worth it when training BPE on numeric text")
     p.add_argument("--dropout", type=float, default=0.05)
     # optimisation
     p.add_argument("--batch-size", type=int, default=32)
@@ -171,10 +173,14 @@ def main() -> None:
     if resume is not None:
         state = resume.get("tokenizer") or {"type": "char", "chars": resume["chars"]}
         tokenizer = tokenizer_from_state(state)
+        if args.digit_split and isinstance(tokenizer, BPETokenizer):
+            tokenizer.set_digit_split(True)
     elif args.tokenizer == "bpe":
         tokenizer = BPETokenizer.train(
             Path(args.data).read_text(encoding="utf-8"), args.vocab_size
         )
+        if args.digit_split:
+            tokenizer.set_digit_split(True)
 
     train_ds, val_ds, tokenizer = load_corpus(
         args.data, args.block_size, seed=args.seed, tokenizer=tokenizer

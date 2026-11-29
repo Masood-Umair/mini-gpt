@@ -7,7 +7,9 @@ weights — a small, readable codebase you can step through end to end.
 
 Trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories)
 (15.7 MB of simple children's stories) for 28.6 minutes on an Apple Silicon GPU
-via MPS. It writes multi-paragraph stories with dialogue and a beginning,
+via MPS, then fine-tuned to do arithmetic (87.9% exact match on 280 questions).
+The playground can also query the live web, which is a tool rather than a
+weight: see [Maths and the web](#maths-and-what-search-the-web-means). It writes multi-paragraph stories with dialogue and a beginning,
 middle and end, because 256 tokens of context is about 190 words — enough for
 a whole TinyStories story rather than a fragment of one.
 
@@ -44,7 +46,7 @@ the measurements are in [docs/findings.md](docs/findings.md).
 | Validation loss | 2.083 (per token) |
 | Bits per character | 0.753 |
 | Wall clock | 28.6 min on an M-series GPU (MPS) |
-| Tests | 14 passing |
+| Tests | 19 passing |
 
 Per-token loss is not comparable across tokenizers, so the number that matters
 is **bits per character**: 0.753 here, against 0.972 for the earlier
@@ -119,10 +121,79 @@ at a time, so you can feel the model think:
 | `/tokens 300` | tokens per prompt |
 | `/seed 42` | reproducible output |
 | `/ppl <text>` | perplexity of any text — how surprised the model is |
+| `/calc 47 + 58` | ask the model to do the arithmetic itself |
+| `/search <query>` | search the live web: DuckDuckGo answers plus Wikipedia |
+| `/wiki <topic>` | print the Wikipedia summary for a topic |
 | `/settings`, `/reset`, `/help`, `/quit` | housekeeping |
 
 Ctrl-C during generation stops it without leaving the prompt.
 
+## Maths, and what "search the web" means
+
+Two very different asks, two different mechanisms.
+
+**Arithmetic can live in the weights.** The story model was fine-tuned on
+`data/curriculum.txt`: 200,000 generated problems — addition, subtraction,
+multiplication, comparisons, and the same sums phrased as one-sentence word
+problems — mixed with a 10% replay of TinyStories so the language does not
+collapse. Three short cycles (2,500 iterations, about an hour) on top of the
+story checkpoint. Answers are decoded greedily in the format the model was
+trained on, so the score is computation rather than sampling luck:
+
+```text
+Q: 47 + 58 = ?
+A: 105
+```
+
+| question | exact match |
+|---|---|
+| one-digit addition | 40/40 (100%) |
+| two-digit addition | 40/40 (100%) |
+| three-digit addition | 36/40 (90%) |
+| two-digit subtraction | 36/40 (90%) |
+| three-digit subtraction | 16/40 (40%) |
+| multiplication, 2-12 x 2-12 | 40/40 (100%) |
+| which number is greater | 38/40 (95%) |
+| **all 280 questions** | **246/280 (87.9%)** |
+
+Multiplication is a lookup table a small model can afford; addition and
+subtraction need carries, and that is where it still breaks: `779 + 882`
+becomes 1651, `59 - 50` becomes 19. A single forward pass keeps the whole
+column arithmetic in its residual stream, and the errors cluster on carries.
+An explicit scratchpad (write the digit, then write the carry) is the next
+thing to train; three-digit subtraction is the weakest bucket.
+
+**Search cannot live in the weights.** Nothing in a 15.7M-parameter
+checkpoint trained on children's stories knows what happened yesterday, and
+more training cannot supply it: the information was never in the corpus.
+`mini_gpt/web.py` makes live HTTP requests instead — DuckDuckGo's Instant
+Answer API for entities and definitions, Wikipedia's search and summary APIs
+for everything else.
+
+```text
+» /search capital of Japan
+  1. Capital of Japan  [duckduckgo]
+     The capital of Japan is Tokyo. Throughout its history, Japan has had capitals...
+» /wiki Grace Hopper
+  Grace Brewster Hopper was an American computer scientist, mathematician, and
+  United States Navy rear admiral...
+```
+
+The model does not write those results — it would hallucinate them. `/calc`
+is the model doing arithmetic; `/search` and `/wiki` are the tool doing
+retrieval. Keeping the two separate is the honest version of "it can search
+the internet": the capability is real, but it comes from the program, not
+from the weights.
+
+To reproduce the arithmetic stage:
+
+```bash
+python scripts/build_math_data.py            # 200k problems + 10% story replay
+python -m mini_gpt.train --data data/curriculum.txt \
+    --resume artifacts/checkpoints/model.pt --out-dir artifacts/math \
+    --max-iters 2600 --lr 3e-4 --min-lr 3e-5
+python scripts/eval_math.py --checkpoint artifacts/math/checkpoints/model.pt
+```
 ## How it works
 
 ```text
@@ -163,15 +234,21 @@ mini_gpt/
 ├── tokenizer.py  # character-level tokenizer, JSON save/load
 ├── bpe.py        # byte-level BPE: trainer, encoder, decoder
 ├── data.py       # corpus split and random training windows
+├── web.py        # search: Wikipedia API, DuckDuckGo instant answers
 ├── play.py       # interactive terminal playground
 ├── train.py      # training loop, eval, logging, resume, loss curve
 └── sample.py     # generate text from a checkpoint
-play.sh              # launcher for the playground
-scripts/analysis.py  # temperature and copying probe
-tests/test_model.py  # shapes, causality, tokenizers, streaming, overfit check
-data/stories.txt     # TinyStories slice (main corpus)
-data/input.txt       # Tiny Shakespeare (the first experiment)
-docs/                # training curve, recorded samples, findings
+play.sh                    # launcher for the playground
+scripts/analysis.py        # temperature and copying probe
+scripts/build_math_data.py # synthetic arithmetic curriculum + replay
+scripts/eval_math.py       # exact-match arithmetic benchmark
+tests/test_model.py        # shapes, causality, tokenizers, streaming, overfit
+tests/test_web.py          # search parsing and failure paths
+data/stories.txt           # TinyStories slice (main corpus)
+data/math.txt              # 200k synthetic arithmetic examples
+data/curriculum.txt        # math plus a 10% replay of the stories
+data/input.txt             # Tiny Shakespeare (the first experiment)
+docs/                      # training curve, recorded samples, findings
 ```
 
 ## Tests
@@ -180,19 +257,26 @@ docs/                # training curve, recorded samples, findings
 make test   # or: pytest -q
 ```
 
-14 tests cover the attention shapes and causality, both tokenizers (round-trip,
-unseen text, merge state), streaming generation, perplexity scoring, and an
-overfit sanity check that a tiny model can memorise a tiny corpus. CI runs them
-on every push.
+19 tests cover the attention shapes and causality, both tokenizers (round-trip,
+unseen text, merge state, digit alignment), streaming generation, perplexity
+scoring, an overfit sanity check that a tiny model can memorise a tiny corpus,
+and the search tool's parsing and failure paths. CI runs them on every push.
 
 ## Notes
 
 - 27.9M training tokens is enough for grammar, dialogue and a short arc, not for
   a plot that needs planning beyond one context window.
+- Arithmetic works for two-digit addition and multiplication, mostly for
+  three-digit addition, and poorly for three-digit subtraction (40%). Carries
+  are the failure mode; a scratchpad is the fix, not more data.
+- Search results come from live HTTP requests, so `/search` and `/wiki` need a
+  network connection. Offline they print an error and the model keeps working.
 - Character-level training is still supported (`--tokenizer char`); it is a
   useful baseline, just an expensive one in tokens per word.
 - The machine this ran on is a laptop: MPS throughput varied from 460 to 3,500
   ms/iteration depending on system load, so wall-clock numbers are approximate.
+- Fine-tuning while the playground held a Metal context deadlocked once on the
+  first `.item()`; training and the playground should not share the GPU.
 - Loss curves and samples from the earlier runs are kept under `artifacts/char/`
   and `artifacts/shakespeare/` (both gitignored; the summary lives in
   [docs/findings.md](docs/findings.md)).
@@ -203,6 +287,14 @@ Scale the data before the model: the full TinyStories set is ~2 GB against the
 15.7 MB slice used here, and a 30-60M parameter model with the same BPE
 vocabulary would use it. A longer context (512-1024 tokens) would let a story
 be planned rather than continued.
+
+For arithmetic, train a scratchpad rather than a single jump: let the model
+write the digit and the carry at each step, and score the final line. That is
+the standard fix for the carry errors above and would probably take
+three-digit subtraction from 40% to something respectable. For search, the
+interesting next step is retrieval-augmented answering — train the model to
+quote from a supplied context, then feed it `/search` results — but a 15.7M
+model will copy more reliably than it reasons.
 
 MIT license. TinyStories is by Eldan and Li (2023); the Shakespeare corpus is
 Project Gutenberg text.

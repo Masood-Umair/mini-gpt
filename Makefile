@@ -1,4 +1,4 @@
-.PHONY: install test train sample play clean
+.PHONY: install test train sample play math-data eval-math clean
 
 install:
 	python3 -m venv .venv
@@ -14,6 +14,12 @@ train:
 sample:
 	./.venv/bin/python -m mini_gpt.sample --checkpoint artifacts/checkpoints/model.pt \
 		--prompt "Once upon a time" --tokens 400
+
+math-data:
+	./.venv/bin/python scripts/build_math_data.py
+
+eval-math:
+	./.venv/bin/python scripts/eval_math.py --checkpoint artifacts/checkpoints/model.pt
 
 play:
 	./.venv/bin/python -m mini_gpt.play

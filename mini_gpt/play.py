@@ -14,11 +14,13 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import textwrap
 import time
 from dataclasses import dataclass
 
 import torch
 
+from mini_gpt import web
 from mini_gpt.model import GPT
 
 RESET = "\033[0m"
@@ -57,6 +59,9 @@ HELP = "\n".join([
     "  /tokens 300        tokens to generate per prompt (about 4 characters each)",
     "  /seed 42           fix the RNG for reproducible output (/seed off to disable)",
     "  /ppl <text>        perplexity of arbitrary text: how surprised the model is",
+    "  /calc 47 + 58      let the model do the arithmetic (not Python)",
+    "  /search <query>    search the live web: DuckDuckGo answers + Wikipedia",
+    "  /wiki <topic>      print the Wikipedia summary for a topic",
     "  /reset             restore the startup defaults",
     "  /quit              leave",
     "",
@@ -134,6 +139,55 @@ def continue_text(
         rate = len(produced) / max(elapsed, 1e-9)
         print(style(f"  {len(produced)} tokens in {elapsed:.1f}s · {rate:.0f} tok/s", DIM))
 
+
+def show_hits(hits, style: Style) -> None:
+    for index, hit in enumerate(hits, start=1):
+        print()
+        print(f"  {index}. " + style(hit.title, BOLD) + style(f"  [{hit.source}]", DIM))
+        if hit.snippet:
+            for line in textwrap.wrap(hit.snippet, 92):
+                print("     " + line)
+        if hit.url:
+            print(style("     " + hit.url, DIM))
+
+
+def show_summary(topic: str, style: Style) -> None:
+    try:
+        title, extract, url = web.wiki_summary(topic)
+    except web.WebError as exc:
+        print(style(f"  {exc}", RED))
+        return
+    print()
+    print("  " + style(title, BOLD))
+    for paragraph in extract.split("\n"):
+        for line in textwrap.wrap(paragraph, 92):
+            print("  " + line)
+        print()
+    if url:
+        print(style("  " + url, DIM))
+
+
+def ask_math(model: GPT, tokenizer, question: str, device: str, style: Style) -> None:
+    """Ask the model itself to compute, in its trained Q/A format."""
+    prompt = f"Q: {question}\nA:"
+    try:
+        ids = tokenizer.encode(prompt)
+    except KeyError as exc:
+        print(style(f"  {exc.args[0] if exc.args else exc}", RED))
+        return
+    idx = torch.tensor([ids], dtype=torch.long, device=device)
+    pieces: list[str] = []
+    with torch.no_grad():
+        for token in model.generate_stream(idx, 16, temperature=1.0, top_k=1):
+            piece = tokenizer.decode([int(token.item())])
+            if "\n" in piece:
+                break
+            pieces.append(piece)
+    answer = "".join(pieces).strip()
+    if answer:
+        print(f"  {question}  ->  " + style(answer, BOLD))
+    else:
+        print(style("  the model produced no answer", RED))
 
 def handle_command(
     line: str,
@@ -242,6 +296,32 @@ def handle_command(
                     f"(lower = more familiar to the model)", DIM))
         return True
 
+    if name == "/calc":
+        if not rest:
+            print(style("  usage: /calc 47 + 58", RED))
+            return True
+        ask_math(model, tokenizer, rest, device, style)
+        return True
+    if name in ("/search", "/web"):
+        if not rest:
+            print(style("  usage: /search <query>", RED))
+            return True
+        print(style("  searching the web ...", DIM), flush=True)
+        try:
+            hits = web.search(rest, limit=4)
+        except web.WebError as exc:
+            print(style(f"  {exc}", RED))
+            return True
+        show_hits(hits, style)
+        return True
+    if name in ("/wiki", "/wikipedia"):
+        if not rest:
+            print(style("  usage: /wiki <topic>", RED))
+            return True
+        print(style("  fetching the summary ...", DIM), flush=True)
+        show_summary(rest, style)
+        return True
+
     print(style(f"  unknown command {name!r} — try /help", RED))
     return True
 
@@ -277,6 +357,7 @@ def main() -> None:
     print(style(f"  {args.checkpoint}", DIM))
     print(style(f"  {detail}", DIM))
     print(style("  type a prompt to continue it · /help for commands · /quit to exit", DIM))
+    print(style("  /search <question> for the live web · /calc 47 + 58 for arithmetic", DIM))
     print(style("  ctrl-c during generation stops it", DIM))
     print()
 

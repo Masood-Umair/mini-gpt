@@ -115,6 +115,93 @@ table as an indicator, not a measurement with error bars.
 - **Planning horizon.** 190 words is one story. Anything that needs a setup from
   earlier in a longer text is lost.
 
+## 6. Arithmetic: a small model can add, until the carry
+
+The story checkpoint was fine-tuned on 200,000 generated questions — plain
+sums and one-sentence word problems over the same operations — with a 10%
+replay of TinyStories in the mix so the language would not collapse. Three
+short cycles, 2,500 iterations in total (about an hour of MPS time), each
+resuming from the previous checkpoint with a fresh cosine schedule:
+
+| cycle | data mix | overall exact match |
+|---|---|---|
+| 1 | balanced arithmetic | 55.7% (70 questions) |
+| 2 | balanced, longer schedule | 67.9% (280 questions) |
+| 3 | 45% subtraction, 70%+ addition | **87.9%** (280 questions) |
+
+Per-bucket score of the final model, greedy decoding, 40 fresh questions per
+bucket (`scripts/eval_math.py --per-bucket 40 --seed 1066`):
+
+| bucket | exact match |
+|---|---|
+| one-digit addition | 40/40 |
+| two-digit addition | 40/40 |
+| three-digit addition | 36/40 |
+| two-digit subtraction | 36/40 |
+| three-digit subtraction | 16/40 |
+| multiplication, 2-12 x 2-12 | 40/40 |
+| which is greater | 38/40 |
+
+Three things are worth separating.
+
+**The easy buckets are memorisation, and that is fine.** Multiplication of
+two small numbers is a finite table; 15.7M parameters can hold it and the
+model never misses. Comparisons are the same kind of lookup.
+
+**The hard buckets are algorithmic, and the errors are carries.** Two-digit
+addition was mostly broken in the first probe (its errors were consistently
+off by ten) and reached 100% once the data was re-weighted toward the
+operations that were failing. Three-digit addition reached 90%; when it
+misses, it misses by ten or a hundred: `779 + 882` gives 1651 instead of
+1661, `308 + 194` gives 402 instead of 502. Subtraction is worse because a
+borrow changes the next column: `59 - 50` gives 19, `76 - 76` gives 10.
+These are not tokenizer artifacts — the BPE vocabulary contains no
+multi-digit tokens at all, so every digit is already its own token, and the
+model still has to carry the whole column arithmetic in one forward pass.
+
+**Validation loss across cycles is not comparable.** Each cycle trained on a
+different mix, so the numbers moved (0.683 -> 0.736) while accuracy rose. The
+checkpoint tracker keeps the best loss, which is why the repair cycle saved
+only `final.pt`: its loss never beat the checkpoint it started from. The
+lesson is to track the metric you care about, not the proxy.
+
+What the numbers do not support is a claim that the model "understands"
+arithmetic. It has learned the column algorithm well enough to execute it
+most of the time on two digits, and it degrades exactly where the algorithm
+needs an intermediate state.
+
+## 7. Search is a tool, not a weight
+
+"Can it search the internet" has two possible meanings, and they land on
+opposite sides of the parameter boundary.
+
+A 15.7M-parameter model trained on children's stories cannot know the news.
+The information is not in the corpus, so no amount of further training on
+that corpus produces it; the model would answer from priors and invent the
+rest. Retrieval is therefore a program, not a training objective:
+`mini_gpt/web.py` issues live HTTP requests and prints what came back.
+DuckDuckGo's Instant Answer API covers entities and definitions; Wikipedia's
+MediaWiki search and REST summary endpoints cover the rest. Results are
+annotated with their source so nothing looks model-generated.
+
+The alternative — scraping DuckDuckGo's HTML — does not work from a script
+any more: the endpoint returns a 15 KB anomaly/challenge page with zero
+parseable results, and Mojeek answers 403. The instant-answer and MediaWiki
+APIs are keyless and return JSON, which is why the tool uses them.
+
+Two consequences are visible in the playground. First, offline the command
+fails cleanly (`search unavailable: network error: offline`) instead of
+inventing a result; the model itself keeps working. Second, keyword search is
+not a question answerer: `who invented the compiler` returns Wikipedia's
+"History of compiler construction" and a page about crossword designers
+before anything about Grace Hopper, while `capital of Japan` is answered
+directly by the instant-answer API. Retrieval quality is the search engine's,
+not the model's.
+
+The boundary is the interesting engineering: `/calc` is the network doing
+arithmetic, `/search` and `/wiki` are the network doing retrieval, and the
+15.7M weights do neither. Calling that "the model can search the web" is only
+true if the claim is about the program.
 ## Reproduce
 
 ```bash
@@ -127,4 +214,12 @@ python -m mini_gpt.train --data data/stories.txt --out-dir artifacts/char \
 
 # the sampling probe used above (point it at either checkpoint)
 PYTHONPATH=. python scripts/analysis.py --data data/stories.txt --tokens 160
+
+# arithmetic fine-tune + exact-match benchmark
+python scripts/build_math_data.py
+python -m mini_gpt.train --data data/curriculum.txt \
+    --resume artifacts/checkpoints/model.pt --out-dir artifacts/math \
+    --max-iters 2600 --lr 3e-4 --min-lr 3e-5
+python scripts/eval_math.py --checkpoint artifacts/math/checkpoints/model.pt \
+    --per-bucket 40
 ```

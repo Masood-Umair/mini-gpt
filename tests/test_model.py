@@ -169,3 +169,22 @@ def test_checkpoint_stores_its_tokenizer():
         _, tokenizer, _ = GPT.from_checkpoint(path, device="cpu")
         assert tokenizer.vocab_size == len(chars)
         assert tokenizer.decode(tokenizer.encode("abc")) == "abc"
+
+
+def test_digit_split_keeps_arithmetic_digit_aligned():
+    """BPE on numeric text glues digits; the flag must undo that."""
+    from mini_gpt.bpe import BPETokenizer
+
+    text = "12 34 12 34 12 34 12 34 " * 40
+    plain = BPETokenizer.train(text, vocab_size=280)
+    assert any(len(v) > 1 and v.isdigit() for v in plain.vocab), "expected a digit merge"
+
+    split = BPETokenizer.train(text, vocab_size=280)
+    split.set_digit_split(True)
+    ids = split.encode("12")
+    assert len(ids) == 2
+    assert split.decode(ids) == "12"
+
+    restored = BPETokenizer.from_state(split.state())
+    assert restored.digit_split is True
+    assert len(restored.encode("12")) == 2

@@ -1,7 +1,8 @@
 # Recorded samples
 
-Model output, unedited. From `artifacts/checkpoints/model.pt` (BPE, validation
-loss 2.083) unless noted.
+Model output, unedited. Sections 1-3 are from the story checkpoint (BPE,
+validation loss 2.083, now kept at `artifacts/stories/checkpoints/model.pt`);
+section 4 is the arithmetic fine-tune (`artifacts/checkpoints/model.pt`).
 
 ## 1. `Tom wanted to help his mom` — temperature 0.7, top-k 40
 
@@ -41,3 +42,29 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 What is wrong with them is as useful as what is right: grammar and quotation
 marks hold for paragraphs at a time, speakers drift, and a sentence can be
 fluent and meaningless at once. See [findings.md](findings.md) for the numbers.
+
+## 4. Arithmetic and the web — the fine-tuned model
+
+`/calc` asks the model itself (`Q: 779 + 882 = ?`, greedy decode); the search
+output is `mini_gpt/web.py` querying DuckDuckGo and Wikipedia, not the model.
+
+```text
+» /calc 779 + 882
+    779 + 882  ->  1651        # wrong: 1661, a dropped carry
+» /calc 59 - 50
+    59 - 50  ->  19            # wrong: 9, the borrow case
+» /calc 7 x 8
+    7 x 8  ->  56
+» /search capital of Japan
+  1. Capital of Japan  [duckduckgo]
+     The capital of Japan is Tokyo. Throughout its history, Japan has had capitals at
+     locations other than Tokyo. Heijō-kyō, in present-day Nara, became the imperial
+     capital in 710, following earlier capitals in the Asuka and Fujiwara areas.
+     https://en.wikipedia.org/wiki/Capital_of_Japan
+  2. Capital of Japan  [wikipedia]
+     The capital of Japan is Tokyo. ...
+```
+
+The arithmetic failures are the interesting part: the two-digit sums are right
+almost always and the misses cluster exactly where a carry or a borrow is
+needed. See [findings.md](findings.md#6-arithmetic-a-small-model-can-add-until-the-carry).

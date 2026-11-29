@@ -31,8 +31,14 @@ PRETOKEN = re.compile(
 class BPETokenizer:
     """Byte-level byte-pair encoding with the same interface as CharTokenizer."""
 
-    def __init__(self, merges: list[tuple[int, int]] | None = None) -> None:
+    def __init__(
+        self, merges: list[tuple[int, int]] | None = None, digit_split: bool = False
+    ) -> None:
         self.merges: list[tuple[int, int]] = list(merges or [])
+        # When set, every digit is its own token. BPE trained on prose glues
+        # "48" into one token, which makes arithmetic a 90x90 lookup table;
+        # splitting digits turns it back into a positional algorithm.
+        self.digit_split = bool(digit_split)
         self.vocab: list[bytes] = [bytes([i]) for i in range(256)]
         self.ranks: dict[tuple[int, int], int] = {}
         for index, (left, right) in enumerate(self.merges):
@@ -120,9 +126,36 @@ class BPETokenizer:
                 return ids
             ids[best_index : best_index + 2] = [256 + best_rank]
 
+    def set_digit_split(self, enabled: bool = True) -> None:
+        """Toggle digit-aligned tokenisation and drop the memoised chunks."""
+        self.digit_split = bool(enabled)
+        self._cache.clear()
+
+    def _chunks(self, text: str) -> list[str]:
+        chunks = PRETOKEN.findall(text)
+        if not self.digit_split:
+            return chunks
+        pieces: list[str] = []
+        for chunk in chunks:
+            if not any(character.isdigit() for character in chunk):
+                pieces.append(chunk)
+                continue
+            buffer = ""
+            for character in chunk:
+                if character.isdigit():
+                    if buffer:
+                        pieces.append(buffer)
+                        buffer = ""
+                    pieces.append(character)
+                else:
+                    buffer += character
+            if buffer:
+                pieces.append(buffer)
+        return pieces
+
     def encode(self, text: str) -> List[int]:
         out: List[int] = []
-        for chunk in PRETOKEN.findall(text):
+        for chunk in self._chunks(text):
             cached = self._cache.get(chunk)
             if cached is None:
                 cached = self._encode_chunk(chunk)
@@ -138,13 +171,15 @@ class BPETokenizer:
     # ----------------------------------------------------------- persistence
 
     def state(self) -> dict:
-        return {"type": "bpe", "merges": [[a, b] for a, b in self.merges]}
+        return {"type": "bpe", "merges": [[a, b] for a, b in self.merges],
+                "digit_split": self.digit_split}
 
     @classmethod
-    def from_state(cls, state: dict) -> "BPETokenizer":
+    def from_state(cls, state: dict, digit_split: bool | None = None) -> "BPETokenizer":
         if state.get("type") != "bpe":
             raise ValueError(f"unsupported tokenizer state: {state.get('type')!r}")
-        return cls([(int(a), int(b)) for a, b in state["merges"]])
+        split = state.get("digit_split", False) if digit_split is None else digit_split
+        return cls([(int(a), int(b)) for a, b in state["merges"]], digit_split=split)
 
     def save(self, path: str | Path) -> None:
         Path(path).write_text(json.dumps(self.state(), ensure_ascii=False), encoding="utf-8")
