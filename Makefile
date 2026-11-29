@@ -13,7 +13,7 @@ train:
 
 sample:
 	./.venv/bin/python -m mini_gpt.sample --checkpoint artifacts/checkpoints/model.pt \
-		--prompt "ROMEO:" --tokens 400
+		--prompt "Once upon a time" --tokens 400
 
 play:
 	./.venv/bin/python -m mini_gpt.play

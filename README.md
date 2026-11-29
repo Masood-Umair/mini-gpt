@@ -1,50 +1,52 @@
 # mini-gpt
 
-A GPT trained from scratch in PyTorch — a character-level tokenizer, a causal
+A GPT trained from scratch in PyTorch: a character-level tokenizer, a causal
 self-attention transformer, a cosine learning-rate schedule, and an
-autoregressive sampler. No trainer library, no pretrained weights: about 650
-lines of readable Python that you can step through end to end.
+autoregressive sampler. No trainer library, no pretrained weights — about
+1,060 lines of readable Python you can step through end to end.
 
-Trained on [Tiny Shakespeare](https://github.com/karpathy/char-rnn) (1.1 MB) for
-under 12 minutes on an Apple Silicon GPU via MPS.
+Trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories)
+(15.7 MB of simple children's stories) for 31 minutes on an Apple Silicon GPU
+via MPS. It writes grammatical English — sentences, quotation marks, story
+openings and endings — because the corpus is repetitive enough for a
+14M-parameter model to learn its patterns.
 
 ![training curve](docs/loss_curve.png)
 
 ## Sample output
 
-Prompted with `ROMEO:`, temperature 0.8, top-k 40:
+Prompted with `Lily was a little girl who`, temperature 0.75, top-k 40:
 
 ```text
-ROMEO:
-I have thee to the thing's needful seat flag,
-Compare their afternoons am the people's last.
-Treason, thou dest the dark of your own tears!
-But have been an else what's live;
-And with thou knew not to know what thou say in;
-And I have a still pluck'd and to heavenhed me,
-For saw which thy world soul with shortly,
-Who round, she either was again.
-
-First Servingman:
-What, what?
+Lily was a little girl who loved to play outside and explore. She had made the pet to make spoons to the bottom.
+One day, Lily's dad came over and asked her what she was doing. "Lily, can you help me come back?" he asked.
+Her dad smiled and nodded. "You're welcome, Lily," her dad said.
 ```
+
+More in [docs/samples.md](docs/samples.md), including what it still gets wrong.
 
 ## Results
 
 | | |
 |---|---|
-| Parameters | 4.74M |
-| Layers / heads / width | 6 / 8 / 256 |
-| Context length | 192 tokens |
-| Vocabulary | 65 characters |
-| Training tokens | 21.5M |
-| Final validation loss | 1.477 |
-| Validation perplexity | 4.4 |
-| Wall clock | 11.6 min on an M-series GPU (MPS) |
+| Parameters | 14.20M |
+| Layers / heads / width | 8 / 8 / 384 |
+| Context length | 256 characters |
+| Vocabulary | 95 characters |
+| Corpus | 15.7 MB TinyStories, 90/10 train/val split |
+| Training tokens | 27.9M |
+| Final validation loss | 0.712 |
+| Validation perplexity | 2.0 |
+| Wall clock | 31.5 min on an M-series GPU (MPS) |
 | Tests | 10 passing |
 
-Perplexity is `exp(loss)` — the model is roughly as uncertain as choosing
-between 4 equally likely next characters.
+Perplexity is `exp(loss)`: the model is about as uncertain as choosing between
+2 equally likely next characters.
+
+An earlier run used a 4.74M-parameter model on 1.1 MB of Tiny Shakespeare. It
+plateaued at validation loss 1.48 after 3,500 iterations and produced
+verse-shaped nonsense, because the corpus was the ceiling, not the schedule.
+More data, a wider model and a longer run cut that loss roughly in half.
 
 ## Quickstart
 
@@ -52,7 +54,7 @@ between 4 equally likely next characters.
 git clone https://github.com/Cretaceous-Dev/mini-gpt.git
 cd mini-gpt
 make install   # venv + PyTorch
-make train     # ~12 min on MPS, longer on CPU
+make train     # ~31 min on MPS, longer on CPU
 make sample    # generate text from the best checkpoint
 make test      # unit tests
 ```
@@ -60,14 +62,23 @@ make test      # unit tests
 Or run it by hand:
 
 ```bash
-python -m mini_gpt.train --data data/input.txt --out-dir artifacts
+python -m mini_gpt.train --data data/stories.txt --out-dir artifacts
 python -m mini_gpt.sample --checkpoint artifacts/checkpoints/model.pt \
-    --prompt "ROMEO:" --tokens 400 --temperature 0.8 --top-k 40
+    --prompt "Once upon a time" --tokens 400 --temperature 0.75 --top-k 40
 ```
 
 Training writes `artifacts/loss_curve.png`, `artifacts/training_log.csv` and
 checkpoints to `artifacts/checkpoints/`. The device is picked automatically
 (CUDA → MPS → CPU); pass `--device cpu` to override.
+
+A finished run can be extended instead of restarted. The weights, vocabulary
+and model shape come from the checkpoint, while the learning-rate schedule
+starts fresh, so a follow-up run gets a new cosine cycle:
+
+```bash
+python -m mini_gpt.train --resume artifacts/checkpoints/final.pt \
+    --max-iters 800 --lr 2e-4 --warmup-iters 50
+```
 
 ## Play with it
 
@@ -95,13 +106,13 @@ Ctrl-C during generation stops it without leaving the prompt.
 ## How it works
 
 ```text
-"ROMEO:"  ->  token ids      [40, 57, 49, 51, 47, 41]
+"Once upon a time"  ->  token ids   [45, 74, 67, 66, 1, 82, 81, 66, 74, ...]
           ->  token + position embeddings
-          ->  6 x transformer block
+          ->  8 x transformer block
                  x = x + attn(norm(x))     # every token attends to the past only
-                 x = x + mlp(norm(x))       # 4x wider feed-forward, GELU
+                 x = x + mlp(norm(x))      # 4x wider feed-forward, GELU
           ->  final norm
-          ->  linear head over 65 characters (tied to the embedding)
+          ->  linear head over 95 characters (tied to the embedding)
           ->  next-character probabilities, sampled one at a time
 ```
 
@@ -115,7 +126,7 @@ Ctrl-C during generation stops it without leaving the prompt.
   parameters and usually improves small models.
 - **AdamW with decoupled weight decay** applied only to weight matrices, plus
   gradient clipping at 1.0.
-- **Warmup + cosine decay** from 6e-4 down to 6e-5 over the full run.
+- **Warmup + cosine decay** from 6e-4 down to 6e-5 over 3,400 iterations.
 - **Sampling** supports temperature, top-k and nucleus (top-p).
 
 ## Project layout
@@ -126,26 +137,29 @@ mini_gpt/
 ├── tokenizer.py  # character <-> id mapping, JSON save/load
 ├── data.py       # corpus split and random training windows
 ├── play.py       # interactive terminal playground
-├── train.py      # training loop, eval, logging, loss curve
+├── train.py      # training loop, eval, logging, resume, loss curve
 └── sample.py     # generate text from a checkpoint
 play.sh              # launcher for the playground
-tests/test_model.py  # shapes, causality, tokenizer, overfit check
-data/input.txt       # Tiny Shakespeare
+tests/test_model.py  # shapes, causality, tokenizer, streaming, overfit check
+data/stories.txt     # TinyStories slice (main corpus)
+data/input.txt       # Tiny Shakespeare (the first experiment)
 docs/                # training curve + recorded samples
 ```
 
 ## Tests
 
 `python -m pytest` covers tokenizer round-trips, output shapes, causal masking,
-context-length checks, generation bounds, and an overfitting sanity check that
-a tiny model can memorise 64 tokens of random text.
+context-length checks, streaming generation, perplexity scoring, and an
+overfitting sanity check that a tiny model can memorise 64 tokens of random text.
 
 ## Notes and limitations
 
-- Character-level: the vocabulary is 65 characters, so sequences are longer
+- Character-level: the vocabulary is 95 characters, so sequences are longer
   than with a BPE tokenizer. Good for learning, not competitive with a real LLM.
-- Trained for ~21M tokens on an 11-minute budget; it reproduces Shakespeare's
-  *style* but not its meaning, and spelling drifts by design.
+- 27.9M training tokens is enough for grammar and local coherence, not plot.
+  Sentences hold up; who is speaking to whom often drifts, and rare words are
+  sometimes invented. [docs/samples.md](docs/samples.md) shows the failure
+  modes honestly.
 - Gradient accumulation can deadlock on MPS with some PyTorch builds, so the
   default configuration runs one forward/backward pass per step.
 - CPU works but is roughly an order of magnitude slower; reduce `--max-iters`
@@ -158,4 +172,6 @@ streaming web demo for prompting the model in the browser.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Tiny Shakespeare text is public domain.
+MIT — see [LICENSE](LICENSE). Tiny Shakespeare is public domain; TinyStories
+comes from Eldan & Li, *TinyStories: How Small Can Language Models Be and
+Still Speak Coherent English?* (2023).
