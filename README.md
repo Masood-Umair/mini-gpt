@@ -66,7 +66,7 @@ has the comparison.
 ## Quickstart
 
 ```bash
-git clone https://github.com/Cretaceous-Dev/mini-gpt.git
+git clone https://github.com/Masood-Umair/mini-gpt.git
 cd mini-gpt
 make install   # venv + PyTorch
 make train     # ~29 min on MPS, longer on CPU
