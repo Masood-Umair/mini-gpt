@@ -474,8 +474,8 @@ def main() -> None:
     print(style(f"  {args.checkpoint}", DIM))
     print(style(f"  {detail}", DIM))
     print(style("  chat with the model · /help for commands · /quit to exit", DIM))
-    print(style("  /story <prompt> continues prose · /search <question> for the live web", DIM))
-    print(style("  ctrl-c during generation stops it", DIM))
+    print(style("  /ask <question> answers from Wikipedia · /story <prompt> continues prose", DIM))
+    print(style("  /search <query> searches the live web · ctrl-c stops generation", DIM))
     print()
 
     history: list[tuple[str, str]] = []

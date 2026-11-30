@@ -113,6 +113,22 @@ column had to be filled. Two targeted repairs are documented in
 traded the general skill for the narrow one, so the model keeps the general
 skill and the limitation is documented instead.
 
+The mismatch is easiest to see when nothing in the handbook fits:
+
+```text
+» what time is it
+  I am mini-gpt: 15.7M parameters, trained on TinyStories and arithmetic.
+
+» can u write me an essay on the political state of the world
+  The capital of Mexico is Mexico City.
+```
+
+The model has no clock and no essay in its corpus, so it returns the nearest
+template instead of saying it does not know. That is the capacity limit, not a
+sampling setting; `/ask` is the honest route for facts, and the time is not in
+the weights at all.
+
+
 ## 6. `/ask` — correct answers that do not come from the weights
 
 The same question, answered by the model and by retrieval:

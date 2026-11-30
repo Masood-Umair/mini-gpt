@@ -7,12 +7,17 @@ weights — a small, readable codebase you can step through end to end.
 
 Trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories)
 (15.7 MB of simple children's stories) for 28.6 minutes on an Apple Silicon GPU
-via MPS, then fine-tuned to do arithmetic (87.9% exact match on 280 questions)
-and to hold a short conversation in a `User:` / `Assistant:` format. The
-playground can also query the live web, which is a tool rather than a weight:
-see [Maths and the web](#maths-and-what-search-the-web-means). It writes multi-paragraph stories with dialogue and a beginning,
-middle and end, because 256 tokens of context is about 190 words — enough for
-a whole TinyStories story rather than a fragment of one.
+via MPS, then fine-tuned twice: first to do arithmetic (87.9% exact match on 280
+questions), then to hold a conversation in a `User:` / `Assistant:` format. The
+playground is a chat prompt: greet it, ask it a sum, ask for a story, or use
+`/ask` to answer a factual question from Wikipedia. Conversation, arithmetic and
+prose live in the weights; world knowledge does not — that is a tool call, and
+[findings §9](docs/findings.md#9-more-data-did-not-mean-more-knowledge) shows
+why 15.7M parameters cannot be a knowledge base.
+
+It writes multi-paragraph stories with dialogue and a beginning, middle and end,
+because 256 tokens of context is about 190 words — enough for a whole TinyStories
+story rather than a fragment of one.
 
 ![training curve](docs/loss_curve.png)
 
@@ -33,6 +38,29 @@ working quotation marks — and still wrong in interesting ways (Lily pets a bir
 then asks it whether it is lonely). More in [docs/samples.md](docs/samples.md);
 the measurements are in [docs/findings.md](docs/findings.md).
 
+The playground now defaults to chat. Same checkpoint, greedy decoding, one turn
+from each mode:
+
+```text
+» hi
+  Hello! Ask me for a story or some arithmetic.
+
+» what is 12 x 7
+  12 x 7 = ?  ->  84
+
+» /ask who wrote hamlet
+  Hamlet
+  Hamlet is a tragedy written by William Shakespeare sometime between 1599 and 1601.
+  It is Shakespeare's longest play. Set in Denmark, the play depicts Prince Hamlet
+  and his attempts to exact revenge against his uncle, Claudius...
+  https://en.wikipedia.org/wiki/Hamlet
+  (from Wikipedia: retrieval, not the model's weights)
+```
+
+The first two answers are the model; the third is retrieval, labelled as such.
+Keeping that distinction visible is the point of the project.
+
+
 ## Results
 
 | | |
@@ -47,6 +75,8 @@ the measurements are in [docs/findings.md](docs/findings.md).
 | Validation loss | 2.083 (per token) |
 | Bits per character | 0.753 |
 | Wall clock | 28.6 min on an M-series GPU (MPS) |
+| Fine-tunes | 2,500 iterations arithmetic, then 1,700 iterations chat |
+| Chat checkpoint | val loss 0.576 on the chat+math mix (step 6,700) |
 | Tests | 21 passing |
 
 Per-token loss is not comparable across tokenizers, so the number that matters
@@ -188,6 +218,7 @@ Be clear about "anything": this is a 15.7M-parameter model with a small
 handbook, not a general assistant. It will answer confidently about the news
 and be wrong, which is why `/search` exists and why the handbook lives in
 `scripts/build_chat_data.py` instead of pretending to be knowledge.
+
 ## Maths, and what "search the web" means
 
 Two very different asks, two different mechanisms.
@@ -215,6 +246,12 @@ A: 105
 | multiplication, 2-12 x 2-12 | 40/40 (100%) |
 | which number is greater | 38/40 (95%) |
 | **all 280 questions** | **246/280 (87.9%)** |
+
+The numbers above are the arithmetic-only checkpoint, which is what the table
+was measured on. The shipped checkpoint is the chat fine-tune, and it scores
+85.4% on the same benchmark (87.5% on two-digit subtraction, 100% on two-digit
+addition and multiplication): learning to chat cost about two points of
+arithmetic.
 
 Multiplication is a lookup table a small model can afford; addition and
 subtraction need carries, and that is where it still breaks: `779 + 882`
@@ -254,6 +291,7 @@ python -m mini_gpt.train --data data/curriculum.txt \
     --max-iters 2600 --lr 3e-4 --min-lr 3e-5
 python scripts/eval_math.py --checkpoint artifacts/math/checkpoints/model.pt
 ```
+
 ## How it works
 
 ```text
@@ -310,6 +348,8 @@ tests/test_web.py          # search parsing and failure paths
 data/stories.txt           # TinyStories slice (main corpus)
 data/math.txt              # 200k synthetic arithmetic examples
 data/curriculum.txt        # math plus a 10% replay of the stories
+data/chat.txt              # generated chat corpus (make chat-data; gitignored)
+data/dolly.jsonl           # Dolly-15k download (make real-chat-data; gitignored)
 data/input.txt             # Tiny Shakespeare (the first experiment)
 docs/                      # training curve, recorded samples, findings
 ```
@@ -343,6 +383,12 @@ tool's parsing and failure paths. CI runs them on every push.
   the reply has to restate `47 - 44 = 3`. The format is part of the problem.
 - `/speak on` shells out to macOS `say`; on a machine without it the toggle
   still flips but no audio is produced.
+- It has no clock, calendar, news or opinions. Asked something outside its
+  handbook, it returns whichever template matches most closely: `what time is
+  it` produced the "who are you" reply, and "write me an essay on the political
+  state of the world" produced the capital of Mexico. `/ask` covers facts
+  Wikipedia has; time and current events are not in the weights and are not
+  faked.
 - Search results come from live HTTP requests, so `/search` and `/wiki` need a
   network connection. Offline they print an error and the model keeps working.
 - Character-level training is still supported (`--tokenizer char`); it is a
@@ -365,10 +411,15 @@ be planned rather than continued.
 For arithmetic, train a scratchpad rather than a single jump: let the model
 write the digit and the carry at each step, and score the final line. That is
 the standard fix for the carry errors above and would probably take
-three-digit subtraction from 40% to something respectable. For search, the
-interesting next step is retrieval-augmented answering — train the model to
-quote from a supplied context, then feed it `/search` results — but a 15.7M
-model will copy more reliably than it reasons.
+three-digit subtraction from 40% to something respectable.
+
+The knowledge result in §9 sets the real agenda. To put facts in the weights
+instead of a tool, the smallest honest step is a 60-100M parameter model
+trained on a real corpus (Wikipedia plus web text) for hours to days on this
+machine — not another 700-iteration fine-tune. The cheaper step is
+retrieval-augmented answering: feed `/ask` results into the prompt and train
+the model to quote from them, which needs a model that can copy from context;
+easier than reasoning, still not free at 15.7M parameters.
 
 MIT license. TinyStories is by Eldan and Li (2023); the Shakespeare corpus is
 Project Gutenberg text.
