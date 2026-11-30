@@ -7,9 +7,10 @@ weights — a small, readable codebase you can step through end to end.
 
 Trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories)
 (15.7 MB of simple children's stories) for 28.6 minutes on an Apple Silicon GPU
-via MPS, then fine-tuned to do arithmetic (87.9% exact match on 280 questions).
-The playground can also query the live web, which is a tool rather than a
-weight: see [Maths and the web](#maths-and-what-search-the-web-means). It writes multi-paragraph stories with dialogue and a beginning,
+via MPS, then fine-tuned to do arithmetic (87.9% exact match on 280 questions)
+and to hold a short conversation in a `User:` / `Assistant:` format. The
+playground can also query the live web, which is a tool rather than a weight:
+see [Maths and the web](#maths-and-what-search-the-web-means). It writes multi-paragraph stories with dialogue and a beginning,
 middle and end, because 256 tokens of context is about 190 words — enough for
 a whole TinyStories story rather than a fragment of one.
 
@@ -46,7 +47,7 @@ the measurements are in [docs/findings.md](docs/findings.md).
 | Validation loss | 2.083 (per token) |
 | Bits per character | 0.753 |
 | Wall clock | 28.6 min on an M-series GPU (MPS) |
-| Tests | 20 passing |
+| Tests | 21 passing |
 
 Per-token loss is not comparable across tokenizers, so the number that matters
 is **bits per character**: 0.753 here, against 0.972 for the earlier
@@ -102,9 +103,19 @@ In practise this helps little once the loss flattens: the character-level run
 gained 0.039 from a second cycle, and the gap to better text came from the
 tokenizer, not from more steps.
 
+To teach a finished story model to chat, build the turns and fine-tune it:
+
+```bash
+make chat-data     # 140k synthetic User/Assistant turns
+python -m mini_gpt.train --data data/chat_curriculum.txt \
+    --resume artifacts/checkpoints/model.pt --out-dir artifacts/chat \
+    --max-iters 1200 --warmup-iters 80 --lr 1.6e-4 --min-lr 1.6e-5
+python scripts/eval_chat.py --checkpoint artifacts/chat/checkpoints/final.pt
+```
+
 ## Play with it
 
-`./play.sh` opens an interactive prompt that streams the continuation one token
+`./play.sh` opens an interactive chat prompt that streams each reply one token
 at a time, so you can feel the model think:
 
 ```bash
@@ -115,6 +126,7 @@ at a time, so you can feel the model think:
 
 | Command | Effect |
 |---|---|
+| `hi` (plain text) | chat with the model; history carries across turns |
 | `/temp 0.9` | temperature: lower is safer, higher is wilder |
 | `/topk 40` | keep only the 40 most likely next tokens (`0` disables) |
 | `/topp 0.9` | nucleus sampling, an alternative to top-k |
@@ -123,12 +135,48 @@ at a time, so you can feel the model think:
 | `/ppl <text>` | perplexity of any text — how surprised the model is |
 | `/calc 47 + 58` | ask the model to do the arithmetic itself |
 | `47 + 58` (plain text) | recognised as a sum and answered, no command needed |
+| `/story <prompt>` | continue prose instead of chatting |
+| `/speak on` | read replies aloud with the macOS voice |
 | `/search <query>` | search the live web: DuckDuckGo answers plus Wikipedia |
 | `/wiki <topic>` | print the Wikipedia summary for a topic |
 | `/settings`, `/reset`, `/help`, `/quit` | housekeeping |
 
 Ctrl-C during generation stops it without leaving the prompt.
 
+## Chat: a fine-tune, not a hidden prompt
+
+The playground used to continue whatever you typed. It now answers, because
+the checkpoint was fine-tuned on 140,000 synthetic turns in a `User:` /
+`Assistant:` format: greetings, thanks, small talk, sums asked in words, story
+requests, and a ~50-entry factual handbook, with 6% TinyStories replay so the
+prose does not rot. Two short runs: 1,200 iterations on the chat mix, then 500
+with 18% arithmetic mixed back in after subtraction regressed.
+
+- Turn history is real: the last four turns (up to 200 tokens) go into the
+  prompt, so "thanks" after a sum lands in the right place.
+- Generation stops as soon as the model starts the next `User:` line.
+- `/story <prompt>` keeps the old raw-continuation behaviour, and `/speak on`
+  reads replies aloud with the macOS voice — the model writes text, the
+  operating system speaks it.
+
+Chat-format arithmetic, greedy, 30 questions each: two-digit addition 30/30,
+multiplication 29/30, two-digit subtraction 21/30. The subtraction gap is the
+format, not the weights: restating `47 - 44 = 3` is harder than answering `3`,
+and the model drops the leading-zero case. Typed sums are therefore routed
+through the trained Q/A format, where the same weights score 87.5% on
+two-digit subtraction and 100% on two-digit addition and multiplication.
+
+Results below ten remain the standing weakness: `47 - 44` comes back as `13`,
+the units digit right and a stray leading digit added. Two targeted repairs
+were tried and both traded general subtraction for the narrow case, so the
+weak spot is documented rather than patched with a calculator. The data-side
+fix is a zero-padded answer format or a digit-by-digit scratchpad; see
+[docs/findings.md](docs/findings.md#8-a-chatbot-fine-tune-and-the-format-problem).
+
+Be clear about "anything": this is a 15.7M-parameter model with a small
+handbook, not a general assistant. It will answer confidently about the news
+and be wrong, which is why `/search` exists and why the handbook lives in
+`scripts/build_chat_data.py` instead of pretending to be knowledge.
 ## Maths, and what "search the web" means
 
 Two very different asks, two different mechanisms.
@@ -242,7 +290,9 @@ mini_gpt/
 play.sh                    # launcher for the playground
 scripts/analysis.py        # temperature and copying probe
 scripts/build_math_data.py # synthetic arithmetic curriculum + replay
+scripts/build_chat_data.py # synthetic User/Assistant turns + handbook
 scripts/eval_math.py       # exact-match arithmetic benchmark
+scripts/eval_chat.py       # chat-format arithmetic and format check
 tests/test_model.py        # shapes, causality, tokenizers, streaming, overfit
 tests/test_web.py          # search parsing and failure paths
 data/stories.txt           # TinyStories slice (main corpus)
@@ -258,11 +308,11 @@ docs/                      # training curve, recorded samples, findings
 make test   # or: pytest -q
 ```
 
-20 tests cover the attention shapes and causality, both tokenizers (round-trip,
+21 tests cover the attention shapes and causality, both tokenizers (round-trip,
 unseen text, merge state, digit alignment), streaming generation, perplexity
 scoring, an overfit sanity check that a tiny model can memorise a tiny corpus,
-the playground's arithmetic routing, and the search tool's parsing and failure
-paths. CI runs them on every push.
+the playground's arithmetic routing and chat-history budget, and the search
+tool's parsing and failure paths. CI runs them on every push.
 
 ## Notes
 
@@ -271,6 +321,14 @@ paths. CI runs them on every push.
 - Arithmetic works for two-digit addition and multiplication, mostly for
   three-digit addition, and poorly for three-digit subtraction (40%). Carries
   are the failure mode; a scratchpad is the fix, not more data.
+- Chat is a format plus a ~50-fact handbook, not knowledge. It is fluent about
+  greetings, thanks, sums and stories, and it will invent an answer about
+  anything outside the handbook rather than admitting it does not know.
+- Typed sums are answered in the arithmetic Q/A format, not the chat format:
+  the same weights are 87.5% on two-digit subtraction there against 70% when
+  the reply has to restate `47 - 44 = 3`. The format is part of the problem.
+- `/speak on` shells out to macOS `say`; on a machine without it the toggle
+  still flips but no audio is produced.
 - Search results come from live HTTP requests, so `/search` and `/wiki` need a
   network connection. Offline they print an error and the model keeps working.
 - Character-level training is still supported (`--tokenizer char`); it is a

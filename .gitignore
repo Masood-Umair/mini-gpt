@@ -10,5 +10,9 @@ venv/
 # Training outputs (the committed curve/samples live in docs/)
 artifacts/
 
+# Generated chat corpora (rebuild with `make chat-data`)
+data/chat*.txt
+data/smallsub.txt
+
 # macOS
 .DS_Store

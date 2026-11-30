@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import math
 import re
+import subprocess
 import sys
 import textwrap
 import time
@@ -48,11 +49,14 @@ class Settings:
     top_p: float | None = None
     tokens: int = 220
     seed: int | None = None
+    speak: bool = False
 
 
 HELP = "\n".join([
     "commands",
     "  /help              show this help",
+    "  /speak on|off      read the model's replies aloud (macOS voice)",
+    "  /story <prompt>    continue prose instead of chatting",
     "  /settings          show the current sampling settings",
     "  /temp 0.9          temperature (lower = safer, higher = wilder)",
     "  /topk 40           keep only the k most likely next tokens (0 = off)",
@@ -67,7 +71,7 @@ HELP = "\n".join([
     "  /reset             restore the startup defaults",
     "  /quit              leave",
     "",
-    "anything else is treated as a prompt and continued by the model.",
+    "anything else is a message: the model replies in the User/Assistant format.",
 ])
 
 
@@ -94,9 +98,10 @@ def evaluate_perplexity(
 def show_settings(settings: Settings, style: Style) -> None:
     top_p = "off" if settings.top_p is None else f"{settings.top_p:.2f}"
     seed = "off" if settings.seed is None else str(settings.seed)
+    voice = "on" if settings.speak else "off"
     print(style(
         f"  temperature {settings.temperature:.2f} · top-k {settings.top_k or 'off'} · "
-        f"top-p {top_p} · tokens {settings.tokens} · seed {seed}", DIM))
+        f"top-p {top_p} · tokens {settings.tokens} · seed {seed} · voice {voice}", DIM))
 
 
 def continue_text(
@@ -170,30 +175,15 @@ def show_summary(topic: str, style: Style) -> None:
 
 
 MATH_INPUT = re.compile(r"^(?:q:\s*)?-?\d+(?:\s*[-+x*]\s*-?\d+)+\s*=?\s*\??$", re.IGNORECASE)
-MATH_WORDS = re.compile(
-    r"^(?:what is|what's|calculate|compute)\s+(-?\d+)\s+(plus|minus|times)\s+(-?\d+)\s*\??$",
-    re.IGNORECASE,
-)
 WORD_OPS = {"plus": "+", "minus": "-", "times": "x"}
-SMALLTALK = re.compile(
-    r"^(?:hi|hello|hey|yo|sup|good (?:morning|afternoon|evening)|thanks|thank you|"
-    r"how are you|how's it going|what'?s up|who are you|what can you do)\b",
-    re.IGNORECASE,
-)
-
-
-def looks_like_smalltalk(text: str) -> bool:
-    """True for greetings and meta questions the model cannot answer."""
-    return bool(SMALLTALK.match(text.strip()))
-
 
 def parse_math_input(text: str) -> str | None:
     """Turn a typed sum into the model's trained question format, or None."""
     question = text.strip().rstrip("?").strip()
-    words = MATH_WORDS.match(question)
-    if words:
-        left, op, right = words.groups()
-        return f"{left} {WORD_OPS[op.lower()]} {right} = ?"
+    question = re.sub(r"^(?:what is|what's|calculate|compute)\s+", "", question,
+                      flags=re.IGNORECASE)
+    question = re.sub(r"\s+(plus|minus|times)\s+",
+                      lambda m: f" {WORD_OPS[m.group(1).lower()]} ", question)
     if not MATH_INPUT.match(question):
         return None
     if question.lower().startswith("q:"):
@@ -202,14 +192,14 @@ def parse_math_input(text: str) -> str | None:
     question = question.replace("*", "x").rstrip("= ").strip()
     return question + " = ?"
 
-def ask_math(model: GPT, tokenizer, question: str, device: str, style: Style) -> None:
+def ask_math(model: GPT, tokenizer, question: str, device: str, style: Style) -> str:
     """Ask the model itself to compute, in its trained Q/A format."""
     prompt = f"Q: {question}\nA:"
     try:
         ids = tokenizer.encode(prompt)
     except KeyError as exc:
         print(style(f"  {exc.args[0] if exc.args else exc}", RED))
-        return
+        return ""
     idx = torch.tensor([ids], dtype=torch.long, device=device)
     pieces: list[str] = []
     with torch.no_grad():
@@ -223,6 +213,63 @@ def ask_math(model: GPT, tokenizer, question: str, device: str, style: Style) ->
         print(f"  {question}  ->  " + style(answer, BOLD))
     else:
         print(style("  the model produced no answer", RED))
+    return answer
+
+CHAT_BUDGET = 200
+
+
+
+
+def speak(text: str, settings: Settings) -> None:
+    """Say a reply out loud with the macOS voice, if the user asked for it."""
+    if not settings.speak or not text:
+        return
+    try:
+        subprocess.Popen(["say", text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+def chat_prompt(tokenizer, history: list[tuple[str, str]], message: str, budget: int = CHAT_BUDGET) -> str:
+    """Format recent turns plus this message as the training transcript."""
+    head = f"User: {message}\nAssistant:"
+    pieces = [head]
+    for user, reply in reversed(history):
+        piece = f"User: {user}\nAssistant: {reply}\n"
+        candidate = piece + "".join(pieces)
+        if len(tokenizer.encode(candidate)) > budget:
+            break
+        pieces.insert(0, piece)
+    return "".join(pieces)
+
+
+def chat_once(model: GPT, tokenizer, history: list[tuple[str, str]], message: str,
+              settings: Settings, device: str, style: Style) -> None:
+    """One conversational turn: reply until the model starts a new User line."""
+    prompt = chat_prompt(tokenizer, history, message)
+    ids = tokenizer.encode(prompt)
+    idx = torch.tensor([ids], dtype=torch.long, device=device)
+    text = ""
+    with torch.no_grad():
+        for token in model.generate_stream(
+            idx, settings.tokens, temperature=settings.temperature, top_k=settings.top_k
+        ):
+            text += tokenizer.decode([int(token.item())])
+            if "\nUser:" in text:
+                text = text.split("\nUser:", 1)[0]
+                break
+            if "\nAssistant:" in text:
+                text = text.split("\nAssistant:", 1)[0]
+                break
+    reply = text.strip()
+    if not reply:
+        print(style("  (nothing came back — try /story or /search)", DIM))
+        return
+    for line in textwrap.wrap(reply, 88):
+        print("  " + line)
+    print()
+    speak(reply, settings)
+    history.append((message, reply))
+    del history[:-4]
 
 def handle_command(
     line: str,
@@ -232,6 +279,7 @@ def handle_command(
     tokenizer,
     device: str,
     style: Style,
+    history: list[tuple[str, str]],
 ) -> bool:
     """Return False when the user asked to quit."""
     name, _, rest = line.partition(" ")
@@ -246,13 +294,19 @@ def handle_command(
     if name == "/settings":
         show_settings(settings, style)
         return True
+    if name == "/speak":
+        settings.speak = rest.lower() not in ("off", "false", "0", "no")
+        print(style(f"  voice {'on' if settings.speak else 'off'}", DIM))
+        return True
     if name == "/reset":
         settings.temperature = initial.temperature
         settings.top_k = initial.top_k
         settings.top_p = initial.top_p
         settings.tokens = initial.tokens
         settings.seed = initial.seed
-        print(style("  defaults restored", DIM))
+        settings.speak = initial.speak
+        history.clear()
+        print(style("  defaults restored, conversation cleared", DIM))
         show_settings(settings, style)
         return True
     if name == "/temp":
@@ -335,7 +389,13 @@ def handle_command(
         if not rest:
             print(style("  usage: /calc 47 + 58", RED))
             return True
-        ask_math(model, tokenizer, rest, device, style)
+        speak(ask_math(model, tokenizer, rest, device, style), settings)
+        return True
+    if name == "/story":
+        if not rest:
+            print(style("  usage: /story Once upon a time", RED))
+            return True
+        continue_text(model, tokenizer, rest, settings, device, style)
         return True
     if name in ("/search", "/web"):
         if not rest:
@@ -391,10 +451,12 @@ def main() -> None:
     print("  " + style("mini-gpt playground", BOLD))
     print(style(f"  {args.checkpoint}", DIM))
     print(style(f"  {detail}", DIM))
-    print(style("  type a prompt to continue it · /help for commands · /quit to exit", DIM))
-    print(style("  type 47 + 58 for arithmetic · /search <question> for the live web", DIM))
+    print(style("  chat with the model · /help for commands · /quit to exit", DIM))
+    print(style("  /story <prompt> continues prose · /search <question> for the live web", DIM))
     print(style("  ctrl-c during generation stops it", DIM))
     print()
+
+    history: list[tuple[str, str]] = []
 
     while True:
         try:
@@ -408,18 +470,16 @@ def main() -> None:
         if not line:
             continue
         if line.startswith("/"):
-            if not handle_command(line, settings, initial, model, tokenizer, device, style):
+            if not handle_command(
+                line, settings, initial, model, tokenizer, device, style, history
+            ):
                 break
             continue
         question = parse_math_input(line)
         if question is not None:
-            ask_math(model, tokenizer, question, device, style)
+            speak(ask_math(model, tokenizer, question, device, style), settings)
             continue
-        if looks_like_smalltalk(line):
-            print(style("  this is a 15.7M story model with a calculator, not a chatbot.", DIM))
-            print(style("  try a story opening, a sum like 47 + 58, or /search <question>", DIM))
-            continue
-        continue_text(model, tokenizer, line, settings, device, style)
+        chat_once(model, tokenizer, history, line, settings, device, style)
 
     print(style("bye", DIM))
 

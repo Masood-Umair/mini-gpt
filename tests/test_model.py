@@ -198,11 +198,25 @@ def test_playground_recognises_typed_arithmetic():
     assert parse_math_input("Q: 47 + 58 = ?") == "47 + 58 = ?"
     assert parse_math_input("What is 275 plus 153?") == "275 + 153 = ?"
     assert parse_math_input("12 x 5") == "12 x 5 = ?"
+    assert parse_math_input("what is 47 - 44") == "47 - 44 = ?"
     assert parse_math_input("hi") is None
     assert parse_math_input("story about a dog") is None
 
-    from mini_gpt.play import looks_like_smalltalk
 
-    assert looks_like_smalltalk("hello how are you?") is True
-    assert looks_like_smalltalk("thanks!") is True
-    assert looks_like_smalltalk("Once upon a time") is False
+def test_chat_prompt_keeps_recent_turns_within_budget():
+    """The transcript must end with Assistant: and fit the context window."""
+    from mini_gpt.play import chat_prompt
+
+    class FourCharsPerToken:
+        def encode(self, text: str) -> list[int]:
+            return [0] * max(1, len(text) // 4)
+
+    history = [(f"question {i}", f"answer {i}") for i in range(30)]
+    prompt = chat_prompt(FourCharsPerToken(), history, "and now?", budget=80)
+    assert prompt.endswith("Assistant:")
+    assert "User: and now?" in prompt
+    assert len(FourCharsPerToken().encode(prompt)) <= 80
+    assert "question 0" not in prompt
+    assert "answer 29" in prompt
+
+

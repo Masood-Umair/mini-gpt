@@ -68,3 +68,47 @@ output is `mini_gpt/web.py` querying DuckDuckGo and Wikipedia, not the model.
 The arithmetic failures are the interesting part: the two-digit sums are right
 almost always and the misses cluster exactly where a carry or a borrow is
 needed. See [findings.md](findings.md#6-arithmetic-a-small-model-can-add-until-the-carry).
+
+## 5. Chat — the fine-tuned model, transcripts
+
+The playground now answers instead of continuing. `/story` keeps the old
+continuation behaviour for comparison.
+
+```text
+» hi
+  Hello! Ask me for a story or some arithmetic.
+
+» tell me a story about a cat
+  The next day, Lily and the cat went for a walk in the park. They saw a big dog on the
+  park. The dog was not funny. It was bark of them and bites its eyes. Lily and Tom were
+  scared. They did not know the dog. They ran into the house.
+
+» what is 12 x 7
+  12 x 7 = ?  ->  84
+
+» thanks
+  Anytime.
+
+» /quit
+  bye
+```
+
+The story request stayed grammatical but forgot the requested animal after two
+sentences: topic control is a 15.7M-parameter limit, not a formatting bug. The
+arithmetic reply and the thanks turn are correct, and the thanks turn proves the
+history is in the prompt — without it, the model would not know what "thanks"
+refers to.
+
+The weak spot is single-digit results, visible when the reply has to restate the
+sum:
+
+```text
+» what is 47 - 44
+  47 - 44 = ?  ->  13
+```
+
+The units digit is right and a stray leading `1` appears, as if the empty tens
+column had to be filled. Two targeted repairs are documented in
+[findings.md](findings.md#8-a-chatbot-fine-tune-and-the-format-problem); both
+traded the general skill for the narrow one, so the model keeps the general
+skill and the limitation is documented instead.

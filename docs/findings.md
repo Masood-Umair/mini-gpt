@@ -202,6 +202,57 @@ The boundary is the interesting engineering: `/calc` is the network doing
 arithmetic, `/search` and `/wiki` are the network doing retrieval, and the
 15.7M weights do neither. Calling that "the model can search the web" is only
 true if the claim is about the program.
+## 8. A chatbot fine-tune, and the format problem
+
+The arithmetic checkpoint could answer a sum but could not answer a greeting:
+typed prose was continued as prose, so `hello how are you?` returned arithmetic
+Q/A noise. The fix was a supervised fine-tune on 140,000 synthetic turns in a
+`User: ...` / `Assistant: ...` format (13.2 MB): greetings, thanks, small talk,
+sums phrased in words, story requests, and a ~50-entry handbook of capitals and
+facts, with 6% TinyStories replay so the prose did not collapse.
+
+Run 1, 1,200 iterations from the arithmetic checkpoint (val loss 1.42 on chat
+text), already produced correct-looking turns:
+
+```
+User: hi
+Assistant: Hi! I can do a sum or tell a story. Try 47 + 58.
+User: tell me a joke
+Assistant: Why did the computer go to the doctor? It had a virus.
+```
+
+Run 2 added 18% arithmetic back for 500 iterations, because two-digit
+subtraction had slipped from 90% to 73%. It recovered to 87.5% on the
+arithmetic benchmark (85.4% overall, against 87.9% before chatting).
+
+Chat-format arithmetic on the shipped checkpoint, greedy, 30 questions per
+bucket: two-digit addition 30/30, multiplication 29/30, two-digit subtraction
+21/30. The subtraction gap is a *format* effect: in the chat the model restates
+`47 - 44 = 3`, and restating the operands is harder than emitting the answer.
+Routing typed sums through the trained Q/A format recovers the same weights to
+87.5% on two-digit subtraction and 100% on addition and multiplication.
+
+A second failure is more interesting. Results below ten are a blind spot:
+`47 - 44` is answered `13`, `40 - 31` is `19`. The model computes the units
+digit correctly and then keeps a stray leading digit, as if the empty tens
+column had to be filled. Two repairs were tried:
+
+- 300 iterations on 60,000 small-result questions: small results went 8/20 to
+  20/20, but general two-digit subtraction collapsed from 80% to 15%. The
+  model had learned "subtract until the answer is small", not subtraction.
+- 120 iterations on a balanced mix (small results, borrow cases, general sums):
+  no gain at all, 9/20.
+
+So the shipped model keeps the general skill and documents the blind spot
+rather than trading one for the other. A zero-padded answer format (`03`
+instead of `3`) or a digit-by-digit scratchpad is the principled fix; both mean
+retraining the arithmetic stage, not patching the chat stage.
+
+The honest summary: this is a 15.7M model that has learned the *shape* of a
+conversation and a small handbook, and it answers fluently enough to hide that
+boundary. It will not admit ignorance and it will invent facts. `/search` stays
+the escape hatch, and it is a tool call, not knowledge in the weights.
+
 ## Reproduce
 
 ```bash
@@ -222,4 +273,11 @@ python -m mini_gpt.train --data data/curriculum.txt \
     --max-iters 2600 --lr 3e-4 --min-lr 3e-5
 python scripts/eval_math.py --checkpoint artifacts/math/checkpoints/model.pt \
     --per-bucket 40
+
+# chat fine-tune from the arithmetic checkpoint, then the mixed repair
+PYTHONPATH=. python scripts/build_chat_data.py --out data/chat.txt
+python -m mini_gpt.train --data data/chat_curriculum.txt \
+    --resume artifacts/checkpoints/model.pt --out-dir artifacts/chat \
+    --max-iters 1200 --warmup-iters 80 --lr 1.6e-4 --min-lr 1.6e-5
+python scripts/eval_chat.py --checkpoint artifacts/chat/checkpoints/final.pt
 ```

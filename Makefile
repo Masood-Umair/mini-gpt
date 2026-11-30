@@ -1,4 +1,4 @@
-.PHONY: install test train sample play math-data eval-math clean
+.PHONY: install test train sample play math-data chat-data eval-math eval-chat clean
 
 install:
 	python3 -m venv .venv
@@ -18,8 +18,14 @@ sample:
 math-data:
 	./.venv/bin/python scripts/build_math_data.py
 
+chat-data:
+	PYTHONPATH=. ./.venv/bin/python scripts/build_chat_data.py
+
 eval-math:
-	./.venv/bin/python scripts/eval_math.py --checkpoint artifacts/checkpoints/model.pt
+	PYTHONPATH=. ./.venv/bin/python scripts/eval_math.py --checkpoint artifacts/checkpoints/model.pt
+
+eval-chat:
+	PYTHONPATH=. ./.venv/bin/python scripts/eval_chat.py --checkpoint artifacts/checkpoints/model.pt
 
 play:
 	./.venv/bin/python -m mini_gpt.play
