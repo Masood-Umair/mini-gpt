@@ -12,6 +12,7 @@ artifacts/
 
 # Generated chat corpora (rebuild with `make chat-data`)
 data/chat*.txt
+data/dolly.jsonl
 data/smallsub.txt
 
 # macOS

@@ -1,4 +1,4 @@
-.PHONY: install test train sample play math-data chat-data eval-math eval-chat clean
+.PHONY: install test train sample play math-data chat-data real-chat-data eval-math eval-chat clean
 
 install:
 	python3 -m venv .venv
@@ -20,6 +20,11 @@ math-data:
 
 chat-data:
 	PYTHONPATH=. ./.venv/bin/python scripts/build_chat_data.py
+
+real-chat-data:
+	curl -sL -o data/dolly.jsonl \
+		https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/main/databricks-dolly-15k.jsonl
+	PYTHONPATH=. ./.venv/bin/python scripts/build_real_chat.py
 
 eval-math:
 	PYTHONPATH=. ./.venv/bin/python scripts/eval_math.py --checkpoint artifacts/checkpoints/model.pt

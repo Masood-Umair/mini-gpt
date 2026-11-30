@@ -253,6 +253,46 @@ conversation and a small handbook, and it answers fluently enough to hide that
 boundary. It will not admit ignorance and it will invent facts. `/search` stays
 the escape hatch, and it is a tool call, not knowledge in the weights.
 
+## 9. More data did not mean more knowledge
+
+The complaint that the chatbot "only has a set number of responses" is
+correct, and it is a property of the synthetic corpus. The obvious fix is
+real instruction data, so the model was fine-tuned on Dolly-15k: 15,011
+human-written instruction/response pairs, about a third grounded in Wikipedia
+paragraphs.
+
+Two mixes were tried, both starting from the chat checkpoint:
+
+| mix | Dolly share | val loss | probe result |
+|---|---|---|---|
+| chat + math + Dolly | 43% | 0.80 | canned replies dominate |
+| Dolly-heavy | 71% | 0.60 | still canned, some answers nonsensical |
+
+Lower validation loss just means the model fits the text better. The probes
+did not improve: `who wrote hamlet` produced a project blurb, `explain
+photosynthesis` produced a sentence about a race between two animals, and
+`what is the tallest mountain` came back unrelated. The one fact it got right,
+`the capital of Australia is Canberra`, is also in the synthetic handbook, so it
+is not evidence that Dolly taught it anything.
+
+The reason is capacity, not data volume. The checkpoint has 15.7M parameters —
+about 31 MB at half precision — and they are already spent on grammar, the
+conversation format, arithmetic and story structure. Storing world facts needs
+both parameters and tokens at a different order of magnitude: GPT-2 small is
+124M parameters trained on ~40 GB of web text, and even that hallucinates
+confidently. A 15.7M model trained on ~28M tokens cannot be a knowledge base,
+and a fine-tune on 15k examples does not change that.
+
+What actually works at this scale is composition, and that is what `/ask`
+does: the model handles conversation, arithmetic and stories; a factual
+question goes to Wikipedia, and the playground prints the article summary with
+its URL and a line saying it came from retrieval rather than the weights.
+
+The honest next step for real knowledge is not another fine-tune. It is a
+larger model on a real corpus for hours to days, or retrieval-augmented
+answering with a model big enough to read the retrieved text — both are
+different projects, not a longer training run.
+
 ## Reproduce
 
 ```bash
@@ -280,4 +320,12 @@ python -m mini_gpt.train --data data/chat_curriculum.txt \
     --resume artifacts/checkpoints/model.pt --out-dir artifacts/chat \
     --max-iters 1200 --warmup-iters 80 --lr 1.6e-4 --min-lr 1.6e-5
 python scripts/eval_chat.py --checkpoint artifacts/chat/checkpoints/final.pt
+
+# the knowledge experiment: mix in real instructions (Dolly-15k)
+curl -sL -o data/dolly.jsonl \
+    https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/main/databricks-dolly-15k.jsonl
+PYTHONPATH=. python scripts/build_real_chat.py --dolly-share 0.71
+python -m mini_gpt.train --data data/chat_real.txt \
+    --resume artifacts/checkpoints/model.pt --out-dir artifacts/real \
+    --max-iters 700 --lr 1.2e-4 --min-lr 1.2e-5
 ```

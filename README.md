@@ -135,6 +135,7 @@ at a time, so you can feel the model think:
 | `/ppl <text>` | perplexity of any text — how surprised the model is |
 | `/calc 47 + 58` | ask the model to do the arithmetic itself |
 | `47 + 58` (plain text) | recognised as a sum and answered, no command needed |
+| `/ask <question>` | answer a factual question from Wikipedia, with its source |
 | `/story <prompt>` | continue prose instead of chatting |
 | `/speak on` | read replies aloud with the macOS voice |
 | `/search <query>` | search the live web: DuckDuckGo answers plus Wikipedia |
@@ -172,6 +173,16 @@ were tried and both traded general subtraction for the narrow case, so the
 weak spot is documented rather than patched with a calculator. The data-side
 fix is a zero-padded answer format or a digit-by-digit scratchpad; see
 [docs/findings.md](docs/findings.md#8-a-chatbot-fine-tune-and-the-format-problem).
+
+**The model is not a knowledge base.** Fine-tuning on Dolly-15k — 15,011
+human-written instructions, up to 71% of the mix — lowered validation loss but
+did not add usable facts: `who wrote hamlet` still got a project blurb and
+`explain photosynthesis` got a sentence about a race between animals. 15.7M
+parameters (about 31 MB of weights) are already spent on grammar, format and
+arithmetic. `/ask <question>` is the honest complement: the model talks, sums
+and tells stories, and a factual question is answered from Wikipedia with its
+source and an explicit label. The experiment and the numbers are in
+[findings §9](docs/findings.md#9-more-data-did-not-mean-more-knowledge).
 
 Be clear about "anything": this is a 15.7M-parameter model with a small
 handbook, not a general assistant. It will answer confidently about the news
@@ -291,6 +302,7 @@ play.sh                    # launcher for the playground
 scripts/analysis.py        # temperature and copying probe
 scripts/build_math_data.py # synthetic arithmetic curriculum + replay
 scripts/build_chat_data.py # synthetic User/Assistant turns + handbook
+scripts/build_real_chat.py # mix real instructions (Dolly-15k) into the corpus
 scripts/eval_math.py       # exact-match arithmetic benchmark
 scripts/eval_chat.py       # chat-format arithmetic and format check
 tests/test_model.py        # shapes, causality, tokenizers, streaming, overfit
@@ -324,6 +336,8 @@ tool's parsing and failure paths. CI runs them on every push.
 - Chat is a format plus a ~50-fact handbook, not knowledge. It is fluent about
   greetings, thanks, sums and stories, and it will invent an answer about
   anything outside the handbook rather than admitting it does not know.
+  Fine-tuning on 15k real instructions did not fix that (findings §9): the
+  ceiling is capacity, so facts come from `/ask`, not from the weights.
 - Typed sums are answered in the arithmetic Q/A format, not the chat format:
   the same weights are 87.5% on two-digit subtraction there against 70% when
   the reply has to restate `47 - 44 = 3`. The format is part of the problem.

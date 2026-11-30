@@ -112,3 +112,27 @@ column had to be filled. Two targeted repairs are documented in
 [findings.md](findings.md#8-a-chatbot-fine-tune-and-the-format-problem); both
 traded the general skill for the narrow one, so the model keeps the general
 skill and the limitation is documented instead.
+
+## 6. `/ask` — correct answers that do not come from the weights
+
+The same question, answered by the model and by retrieval:
+
+```text
+» who wrote hamlet
+  A small PyTorch project: 15.7M parameters on a laptop GPU.
+
+» /ask who wrote hamlet
+  looking it up ...
+  Hamlet
+  Hamlet is a tragedy written by William Shakespeare sometime between 1599 and 1601.
+  It is Shakespeare's longest play. Set in Denmark, the play depicts Prince Hamlet
+  and his attempts to exact revenge against his uncle, Claudius, who has murdered
+  Hamlet's father in order to seize his throne and marry Hamlet's mother.
+  https://en.wikipedia.org/wiki/Hamlet
+  (from Wikipedia: retrieval, not the model's weights)
+```
+
+That contrast is the whole finding of §9: the weights answer with a memorised
+sentence, retrieval answers the question. The label is not decoration — without
+it, a reader would credit the model for a fact it never stored.
+

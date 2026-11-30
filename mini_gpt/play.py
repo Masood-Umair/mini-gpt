@@ -68,6 +68,7 @@ HELP = "\n".join([
     "                     a bare sum works too: type 47 + 58 and press enter",
     "  /search <query>    search the live web: DuckDuckGo answers + Wikipedia",
     "  /wiki <topic>      print the Wikipedia summary for a topic",
+    "  /ask <question>    answer a factual question from Wikipedia, with a source",
     "  /reset             restore the startup defaults",
     "  /quit              leave",
     "",
@@ -415,6 +416,27 @@ def handle_command(
             return True
         print(style("  fetching the summary ...", DIM), flush=True)
         show_summary(rest, style)
+        return True
+    if name == "/ask":
+        if not rest:
+            print(style("  usage: /ask <question>", RED))
+            return True
+        print(style("  looking it up ...", DIM), flush=True)
+        try:
+            hits = web.wiki_search(rest, limit=1)
+            if not hits:
+                raise web.WebError(f"nothing found for {rest!r}")
+            title, extract, url = web.wiki_summary(hits[0].title)
+        except web.WebError as exc:
+            print(style(f"  {exc}", RED))
+            return True
+        print(style(f"  {title}", BOLD))
+        for line in textwrap.wrap(extract, 88):
+            print("  " + line)
+        if url:
+            print(style(f"  {url}", DIM))
+        print(style("  (from Wikipedia: retrieval, not the model's weights)", DIM))
+        speak(extract, settings)
         return True
 
     print(style(f"  unknown command {name!r} — try /help", RED))
