@@ -8,10 +8,12 @@ weights — a small, readable codebase you can step through end to end.
 Trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories)
 (15.7 MB of simple children's stories) for 28.6 minutes on an Apple Silicon GPU
 via MPS, then fine-tuned twice: first to do arithmetic (87.9% exact match on 280
-questions), then to hold a conversation in a `User:` / `Assistant:` format. The
-playground is a chat prompt: greet it, ask it a sum, ask for a story, or use
-`/ask` to answer a factual question from Wikipedia. Conversation, arithmetic and
-prose live in the weights; world knowledge does not — that is a tool call, and
+questions), then to hold a conversation in a `User:` / `Assistant:` format.
+
+The playground is a hybrid assistant. Chat, sums and stories come from the
+model; time and date come from the system clock; factual questions are looked
+up on Wikipedia and labelled with their source. Conversation, arithmetic and
+prose live in the weights, world knowledge does not — that is a tool call, and
 [findings §9](docs/findings.md#9-more-data-did-not-mean-more-knowledge) shows
 why 15.7M parameters cannot be a knowledge base.
 
@@ -77,7 +79,7 @@ Keeping that distinction visible is the point of the project.
 | Wall clock | 28.6 min on an M-series GPU (MPS) |
 | Fine-tunes | 2,500 iterations arithmetic, then 1,700 iterations chat |
 | Chat checkpoint | val loss 0.576 on the chat+math mix (step 6,700) |
-| Tests | 21 passing |
+| Tests | 22 passing |
 
 Per-token loss is not comparable across tokenizers, so the number that matters
 is **bits per character**: 0.753 here, against 0.972 for the earlier
@@ -157,6 +159,8 @@ at a time, so you can feel the model think:
 | Command | Effect |
 |---|---|
 | `hi` (plain text) | chat with the model; history carries across turns |
+| `what time is it` | answered from the system clock, not the model |
+| `who wrote hamlet` | routed to Wikipedia automatically, source printed |
 | `/temp 0.9` | temperature: lower is safer, higher is wilder |
 | `/topk 40` | keep only the 40 most likely next tokens (`0` disables) |
 | `/topp 0.9` | nucleus sampling, an alternative to top-k |
@@ -189,6 +193,13 @@ with 18% arithmetic mixed back in after subtraction regressed.
 - `/story <prompt>` keeps the old raw-continuation behaviour, and `/speak on`
   reads replies aloud with the macOS voice — the model writes text, the
   operating system speaks it.
+- Free text is routed to the cheapest honest answerer. Time and date come from
+  the system clock; `who / what / when / where / why / explain / define`
+  questions go to Wikipedia with their source; identity and capability
+  questions get short fixed answers; essay and code requests get a refusal.
+  Everything else — greetings, thanks, sums, story requests — goes to the
+  model. That is why `what time is it` is right and `what are you` no longer
+  answers with the date.
 
 Chat-format arithmetic, greedy, 30 questions each: two-digit addition 30/30,
 multiplication 29/30, two-digit subtraction 21/30. The subtraction gap is the
@@ -360,11 +371,11 @@ docs/                      # training curve, recorded samples, findings
 make test   # or: pytest -q
 ```
 
-21 tests cover the attention shapes and causality, both tokenizers (round-trip,
+22 tests cover the attention shapes and causality, both tokenizers (round-trip,
 unseen text, merge state, digit alignment), streaming generation, perplexity
 scoring, an overfit sanity check that a tiny model can memorise a tiny corpus,
-the playground's arithmetic routing and chat-history budget, and the search
-tool's parsing and failure paths. CI runs them on every push.
+the playground's arithmetic and free-text routing, chat-history budget, and the
+search tool's parsing and failure paths. CI runs them on every push.
 
 ## Notes
 
@@ -383,12 +394,12 @@ tool's parsing and failure paths. CI runs them on every push.
   the reply has to restate `47 - 44 = 3`. The format is part of the problem.
 - `/speak on` shells out to macOS `say`; on a machine without it the toggle
   still flips but no audio is produced.
-- It has no clock, calendar, news or opinions. Asked something outside its
-  handbook, it returns whichever template matches most closely: `what time is
-  it` produced the "who are you" reply, and "write me an essay on the political
-  state of the world" produced the capital of Mexico. `/ask` covers facts
-  Wikipedia has; time and current events are not in the weights and are not
-  faked.
+- The model has no clock or news, so the playground does not ask it for those:
+  a time question reads the system clock, and a factual question is looked up
+  on Wikipedia. Left alone the model would return whichever template matches
+  most closely (`what time is it` used to produce the "who are you" reply, and
+  an essay request produced the capital of Mexico). Long-form requests are
+  refused outright rather than faked.
 - Search results come from live HTTP requests, so `/search` and `/wiki` need a
   network connection. Offline they print an error and the model keeps working.
 - Character-level training is still supported (`--tokenizer char`); it is a

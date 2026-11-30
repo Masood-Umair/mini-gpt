@@ -220,3 +220,16 @@ def test_chat_prompt_keeps_recent_turns_within_budget():
     assert "answer 29" in prompt
 
 
+
+
+def test_free_text_routing() -> None:
+    from mini_gpt.play import route_free_text
+
+    assert route_free_text("what time is it") == "clock"
+    assert route_free_text("what's the date") == "clock"
+    assert route_free_text("what are u") == "identity"
+    assert route_free_text("how are you") == "chat"
+    assert route_free_text("who wrote hamlet") == "fact"
+    assert route_free_text("what is the meaning of life") == "fact"
+    assert route_free_text("write me an essay on the political state of the world") == "limited"
+    assert route_free_text("tell me a story about a cat") == "chat"

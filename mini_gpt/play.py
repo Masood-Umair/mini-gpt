@@ -5,13 +5,16 @@ Run it from the repo root:
     ./play.sh
     ./play.sh --checkpoint artifacts/checkpoints/final.pt --temperature 0.7
 
-Type any text and press enter: the model continues it, one token at a time
-as they are sampled. Commands start with a slash; see /help.
+Type any text and press enter. Free text is routed: time and date come from
+the system clock, factual questions go to Wikipedia, sums go to the arithmetic
+model, and everything else goes to the chat model. Commands start with a
+slash; see /help.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import math
 import re
 import subprocess
@@ -19,6 +22,7 @@ import sys
 import textwrap
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import torch
 
@@ -230,6 +234,106 @@ def speak(text: str, settings: Settings) -> None:
     except OSError:
         pass
 
+
+CLOCK_Q = re.compile(
+    r"\b(?:what(?:'s| is)? the time|what time is it|current time|"
+    r"what(?:'s| is)? the date|what day is (?:it|today)|today'?s date)\b",
+    re.IGNORECASE,
+)
+IDENTITY_Q = re.compile(
+    r"\b(?:who are you|what are you|what are u|who r u|what is your name|"
+    r"what'?s your name)\b",
+    re.IGNORECASE,
+)
+CAPABILITY_Q = re.compile(
+    r"\b(?:what can you do|what do you do|what are you good at)\b",
+    re.IGNORECASE,
+)
+LONG_FORM_Q = re.compile(
+    r"\b(?:write|compose|draft|generate)\b[^.?!]*"
+    r"\b(?:essay|article|code|program|script|email|letter|report|novel)\b",
+    re.IGNORECASE,
+)
+FACTUAL_Q = re.compile(
+    r"^(?:what(?:'s|s)?|who|when|where|which|why|"
+    r"how (?:many|much|old|far|tall|big|long|deep|hot|cold)|"
+    r"explain|define|tell me about)\b",
+    re.IGNORECASE,
+)
+
+
+def route_free_text(text: str) -> str:
+    """Pick the cheapest honest answerer: clock, self, wiki, or the model."""
+    if LONG_FORM_Q.search(text):
+        return "limited"
+    if CLOCK_Q.search(text):
+        return "clock"
+    if IDENTITY_Q.search(text):
+        return "identity"
+    if CAPABILITY_Q.search(text):
+        return "capability"
+    if FACTUAL_Q.match(text) and len(text.split()) >= 3:
+        return "fact"
+    return "chat"
+
+
+def print_reply(reply: str, style: Style, settings: Settings, history, message: str) -> None:
+    for line in textwrap.wrap(reply, 88):
+        print("  " + line)
+    print()
+    speak(reply, settings)
+    history.append((message, reply[:400]))
+
+
+def answer_clock(style: Style, settings: Settings, history, message: str) -> None:
+    now = datetime.datetime.now()
+    reply = f"It is {now:%H:%M} on {now:%A %d %B %Y}."
+    print_reply(reply, style, settings, history, message)
+    print(style("  (from the system clock, not the model)", DIM))
+    print()
+
+
+def answer_identity(style: Style, settings: Settings, history, message: str) -> None:
+    reply = ("I am mini-gpt: 15.7M parameters, trained from scratch in PyTorch. "
+             "I chat, add and multiply, and tell stories. Facts come from "
+             "Wikipedia via /ask; I have no clock or news of my own.")
+    print_reply(reply, style, settings, history, message)
+
+
+def answer_capability(style: Style, settings: Settings, history, message: str) -> None:
+    reply = ("I can chat, do sums, tell a story, and look up facts from Wikipedia "
+             "(/ask <question>). I cannot write essays or code: 15.7M parameters "
+             "learned conversation and short stories, not long-form writing.")
+    print_reply(reply, style, settings, history, message)
+
+
+def answer_limited(style: Style, settings: Settings, history, message: str) -> None:
+    reply = ("I cannot write an essay, code or a report. I am a 15.7M-parameter "
+             "story and chat model; I can tell a story, do a sum, or look up a "
+             "fact with /ask.")
+    print_reply(reply, style, settings, history, message)
+
+
+def answer_fact(question: str, history, settings: Settings, style: Style) -> bool:
+    """Answer from Wikipedia when the question is about the world."""
+    try:
+        hits = web.wiki_search(question, limit=1)
+        if not hits:
+            return False
+        title, extract, url = web.wiki_summary(hits[0].title)
+    except web.WebError:
+        return False
+    print(style(f"  {title}", BOLD))
+    for line in textwrap.wrap(extract, 88):
+        print("  " + line)
+    if url:
+        print(style(f"  {url}", DIM))
+    print(style("  (from Wikipedia: retrieval, not the model's weights)", DIM))
+    print()
+    speak(extract, settings)
+    history.append((question, extract[:400]))
+    return True
+
 def chat_prompt(tokenizer, history: list[tuple[str, str]], message: str, budget: int = CHAT_BUDGET) -> str:
     """Format recent turns plus this message as the training transcript."""
     head = f"User: {message}\nAssistant:"
@@ -422,21 +526,8 @@ def handle_command(
             print(style("  usage: /ask <question>", RED))
             return True
         print(style("  looking it up ...", DIM), flush=True)
-        try:
-            hits = web.wiki_search(rest, limit=1)
-            if not hits:
-                raise web.WebError(f"nothing found for {rest!r}")
-            title, extract, url = web.wiki_summary(hits[0].title)
-        except web.WebError as exc:
-            print(style(f"  {exc}", RED))
-            return True
-        print(style(f"  {title}", BOLD))
-        for line in textwrap.wrap(extract, 88):
-            print("  " + line)
-        if url:
-            print(style(f"  {url}", DIM))
-        print(style("  (from Wikipedia: retrieval, not the model's weights)", DIM))
-        speak(extract, settings)
+        if not answer_fact(rest, history, settings, style):
+            print(style(f"  nothing found for {rest!r} — try /search", RED))
         return True
 
     print(style(f"  unknown command {name!r} — try /help", RED))
@@ -473,9 +564,10 @@ def main() -> None:
     print("  " + style("mini-gpt playground", BOLD))
     print(style(f"  {args.checkpoint}", DIM))
     print(style(f"  {detail}", DIM))
-    print(style("  chat with the model · /help for commands · /quit to exit", DIM))
-    print(style("  /ask <question> answers from Wikipedia · /story <prompt> continues prose", DIM))
-    print(style("  /search <query> searches the live web · ctrl-c stops generation", DIM))
+    build = datetime.datetime.fromtimestamp(Path(__file__).stat().st_mtime)
+    print(style(f"  build {build:%Y-%m-%d %H:%M}", DIM))
+    print(style("  chat, sums and stories by the model · facts looked up on Wikipedia", DIM))
+    print(style("  /ask forces a lookup · /story <prompt> continues prose · ctrl-c stops", DIM))
     print()
 
     history: list[tuple[str, str]] = []
@@ -500,6 +592,21 @@ def main() -> None:
         question = parse_math_input(line)
         if question is not None:
             speak(ask_math(model, tokenizer, question, device, style), settings)
+            continue
+        kind = route_free_text(line)
+        if kind == "clock":
+            answer_clock(style, settings, history, line)
+            continue
+        if kind == "identity":
+            answer_identity(style, settings, history, line)
+            continue
+        if kind == "capability":
+            answer_capability(style, settings, history, line)
+            continue
+        if kind == "limited":
+            answer_limited(style, settings, history, line)
+            continue
+        if kind == "fact" and answer_fact(line, history, settings, style):
             continue
         chat_once(model, tokenizer, history, line, settings, device, style)
 

@@ -113,20 +113,31 @@ column had to be filled. Two targeted repairs are documented in
 traded the general skill for the narrow one, so the model keeps the general
 skill and the limitation is documented instead.
 
-The mismatch is easiest to see when nothing in the handbook fits:
+The playground no longer lets the model answer those, because it cannot. Time,
+identity and facts are routed before the model is called:
 
 ```text
 » what time is it
-  I am mini-gpt: 15.7M parameters, trained on TinyStories and arithmetic.
+  It is 22:32 on Sunday 29 November 2026.
+  (from the system clock, not the model)
 
-» can u write me an essay on the political state of the world
-  The capital of Mexico is Mexico City.
+» what are you
+  I am mini-gpt: 15.7M parameters, trained from scratch in PyTorch. I chat,
+  add and multiply, and tell stories. Facts come from Wikipedia via /ask; I
+  have no clock or news of my own.
+
+» whats the meaning of life
+  Meaning of life
+  The meaning of life is the concept of an individual's life, human life, or
+  existence in general having an inherent significance or a philosophical point...
+  https://en.wikipedia.org/wiki/Meaning_of_life
+  (from Wikipedia: retrieval, not the model's weights)
 ```
 
-The model has no clock and no essay in its corpus, so it returns the nearest
-template instead of saying it does not know. That is the capacity limit, not a
-sampling setting; `/ask` is the honest route for facts, and the time is not in
-the weights at all.
+The weights alone would still answer all three wrongly; that is the capacity
+limit in [findings.md §9](findings.md#9-more-data-did-not-mean-more-knowledge).
+The router decides which component answers instead of asking the model to guess.
+The model keeps the turns it is good at: greetings, thanks, sums and stories.
 
 
 ## 6. `/ask` — correct answers that do not come from the weights
